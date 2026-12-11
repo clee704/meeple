@@ -36,7 +36,7 @@ with the human via issue #14, rather than guessed:
 """
 
 import random
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cached_property
 
 import torch
@@ -96,6 +96,19 @@ def _remove_first(hand: tuple[str, ...], card: str) -> tuple[str, ...]:
 
 
 _NO_TAKES = ((0,) * NUM_ISLANDS, (0,) * NUM_ISLANDS)
+
+
+def _replace(state, **changes):
+    """`dataclasses.replace` for KahunaState without rerunning the frozen
+    `__init__`, which made up about half of a search's time. Copies the
+    field values and drops cached properties, which belong to the old state."""
+    new = object.__new__(type(state))
+    fields = new.__dict__
+    fields.update(state.__dict__)
+    for name in _CACHED_PROPERTIES:
+        fields.pop(name, None)
+    fields.update(changes)
+    return new
 
 
 @dataclass(frozen=True, eq=False)
@@ -182,7 +195,8 @@ class KahunaState(State):
     # --- derived board queries -------------------------------------------------
 
     def _bridge_count(self, player: int, island: str) -> int:
-        return sum(1 for pos in ISLAND_BRIDGES[island] if self.bridges[pos] == player)
+        bridges = self.bridges
+        return [bridges[pos] for pos in ISLAND_BRIDGES[island]].count(player)
 
     def _controller(self, island: str) -> int | None:
         for player in (0, 1):
@@ -194,7 +208,7 @@ class KahunaState(State):
         return sum(1 for island in ISLANDS if self._controller(island) == player)
 
     def _total_bridges(self, player: int) -> int:
-        return sum(1 for owner in self.bridges if owner == player)
+        return self.bridges.count(player)
 
     def _pile_and_faceup_empty(self) -> bool:
         return len(self.pile) == 0 and all(c is None for c in self.face_up)
@@ -242,14 +256,18 @@ class KahunaState(State):
                 if b in hand:
                     actions.append(PLACE_B_BASE + pos)
 
+        counts: dict[str, int] = {}
+        for card in hand:
+            counts[card] = counts.get(card, 0) + 1
         for pos, (a, b) in enumerate(BRIDGES):
             if self.bridges[pos] != opponent:
                 continue
-            if hand.count(a) >= 2:
+            count_a, count_b = counts.get(a, 0), counts.get(b, 0)
+            if count_a >= 2:
                 actions.append(REMOVE_AA_BASE + pos)
-            if hand.count(b) >= 2:
+            if count_b >= 2:
                 actions.append(REMOVE_BB_BASE + pos)
-            if a in hand and b in hand:
+            if count_a and count_b:
                 actions.append(REMOVE_AB_BASE + pos)
 
         if len(hand) >= HAND_LIMIT:
@@ -287,7 +305,7 @@ class KahunaState(State):
             destination = self.pending[0]
             if self.pending_reason == "reshuffle":
                 destination = f"reshuffle:{destination}"
-            return replace(state, log=_LogNode(self.log, CHANCE, action, destination))
+            return _replace(state, log=_LogNode(self.log, CHANCE, action, destination))
 
         legal = self.legal_actions()
         if action not in legal:
@@ -304,14 +322,14 @@ class KahunaState(State):
         elif REMOVE_AB_BASE <= action < DRAW_BLIND:
             state = self._apply_remove(action - REMOVE_AB_BASE, cards="ab")
         elif action == DRAW_BLIND:
-            state = replace(self, pending=(f"hand{self.to_move}",), pending_reason="turn")
+            state = _replace(self, pending=(f"hand{self.to_move}",), pending_reason="turn")
         elif FACEUP_BASE <= action < SKIP:
             state = self._apply_take_faceup(action - FACEUP_BASE)
         elif action == SKIP:
             state = self._apply_skip()
         else:
             state = self._apply_discard_facedown(ISLANDS[action - DISCARD_BASE])
-        return replace(state, log=_LogNode(self.log, self.to_move, action, None))
+        return _replace(state, log=_LogNode(self.log, self.to_move, action, None))
 
     def is_terminal(self) -> bool:
         if self.premature_winner is not None:
@@ -425,7 +443,7 @@ class KahunaState(State):
         hands[player] = _remove_first(hands[player], card)
         bridges = list(self.bridges)
         bridges[pos] = player
-        state = replace(
+        state = _replace(
             self,
             bridges=tuple(bridges),
             hands=tuple(hands),
@@ -452,7 +470,7 @@ class KahunaState(State):
         bridges[pos] = None
         # Losing majority on `a`/`b` here is purely passive — _controller()
         # derives it on demand from bridge counts, so nothing further to do.
-        state = replace(
+        state = _replace(
             self,
             bridges=tuple(bridges),
             hands=tuple(hands),
@@ -470,7 +488,7 @@ class KahunaState(State):
             if state.bridges[pos] == opponent:
                 bridges = list(state.bridges)
                 bridges[pos] = None
-                state = replace(state, bridges=tuple(bridges))
+                state = _replace(state, bridges=tuple(bridges))
         return state
 
     def _check_premature_end(self) -> "KahunaState":
@@ -482,7 +500,7 @@ class KahunaState(State):
         # player" for the rule to hand a win to, so this doesn't fire.
         zero_bridge_players = [p for p in (0, 1) if self._total_bridges(p) == 0]
         if len(zero_bridge_players) == 1:
-            return replace(self, premature_winner=1 - zero_bridge_players[0])
+            return _replace(self, premature_winner=1 - zero_bridge_players[0])
         return self
 
     def _apply_take_faceup(self, slot: int) -> "KahunaState":
@@ -496,11 +514,11 @@ class KahunaState(State):
         takes[ISLANDS.index(card)] += 1
         faceup_takes = list(self.faceup_takes)
         faceup_takes[player] = tuple(takes)
-        state = replace(
+        state = _replace(
             self, hands=tuple(hands), face_up=tuple(face_up), faceup_takes=tuple(faceup_takes)
         )
         if state.pile:
-            return replace(state, pending=(f"faceup{slot}",), pending_reason="turn")
+            return _replace(state, pending=(f"faceup{slot}",), pending_reason="turn")
         return state._finish_turn(just_drew=True)
 
     def _apply_skip(self) -> "KahunaState":
@@ -512,7 +530,7 @@ class KahunaState(State):
         hands[player] = _remove_first(hands[player], island)
         hidden = list(self.hidden_discards)
         hidden[player] = tuple(sorted(hidden[player] + (island,)))
-        return replace(
+        return _replace(
             self,
             hands=tuple(hands),
             hidden_discards=tuple(hidden),
@@ -520,7 +538,7 @@ class KahunaState(State):
         )
 
     def _finish_turn(self, was_skip: bool = False, just_drew: bool = False) -> "KahunaState":
-        state = replace(self, previous_turn_was_skip=was_skip)
+        state = _replace(self, previous_turn_was_skip=was_skip)
         just_entered_final_phase = False
         # Only check for a *new* depletion right after an action that itself
         # drew the last card (a resolved blind draw, or a face-up pick with
@@ -544,10 +562,10 @@ class KahunaState(State):
         # of the "one more turn each" — that countdown starts on the *next*
         # turn (RULES.md: each player takes one more turn *after* this one).
         if state.final_turns_remaining is not None and not just_entered_final_phase:
-            state = replace(state, final_turns_remaining=state.final_turns_remaining - 1)
+            state = _replace(state, final_turns_remaining=state.final_turns_remaining - 1)
             if state.final_turns_remaining == 0:
                 return state._final_scoring()
-        return replace(
+        return _replace(
             state,
             to_move=1 - state.to_move,
             played_card_this_turn=False,
@@ -557,7 +575,7 @@ class KahunaState(State):
     def _trigger_scoring(self) -> "KahunaState":
         scoring_count = self.scoring_count + 1
         if scoring_count == 3:
-            return replace(self, scoring_count=scoring_count, final_turns_remaining=2)
+            return _replace(self, scoring_count=scoring_count, final_turns_remaining=2)
 
         p0, p1 = self._controlled_islands(0), self._controlled_islands(1)
         points = 1.0 if scoring_count == 1 else 2.0
@@ -573,7 +591,7 @@ class KahunaState(State):
         # what's visible *before* a reshuffle, not for what gets reshuffled.
         new_pile = tuple(sorted(self.discard + self.hidden_discards[0] + self.hidden_discards[1]))
         num_to_deal = min(NUM_FACEUP_SLOTS, len(new_pile))
-        state = replace(
+        state = _replace(
             self,
             scores=scores,
             scoring_count=scoring_count,
@@ -605,7 +623,7 @@ class KahunaState(State):
         elif p1 > p0:
             awarded[1] = float(p1 - p0)
             final_round_winner = 1
-        return replace(
+        return _replace(
             self,
             scores=(self.scores[0] + awarded[0], self.scores[1] + awarded[1]),
             final_round_winner=final_round_winner,
@@ -617,18 +635,18 @@ class KahunaState(State):
         destination, *rest = self.pending
         pile = list(self.pile)
         pile.remove(island)
-        state = replace(self, pile=tuple(pile), pending=tuple(rest))
+        state = _replace(self, pile=tuple(pile), pending=tuple(rest))
 
         if destination.startswith("hand"):
             player = int(destination[len("hand") :])
             hands = list(state.hands)
             hands[player] = hands[player] + (island,)
-            state = replace(state, hands=tuple(hands))
+            state = _replace(state, hands=tuple(hands))
         else:
             slot = int(destination[len("faceup") :])
             face_up = list(state.face_up)
             face_up[slot] = island
-            state = replace(state, face_up=tuple(face_up))
+            state = _replace(state, face_up=tuple(face_up))
 
         if state.pending:
             return state
@@ -636,6 +654,11 @@ class KahunaState(State):
         if state.pending_reason == "turn":
             return state._finish_turn(just_drew=True)
         return state
+
+
+_CACHED_PROPERTIES = tuple(
+    name for name, value in vars(KahunaState).items() if isinstance(value, cached_property)
+)
 
 
 class KahunaGame(Game):

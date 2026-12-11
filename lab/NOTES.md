@@ -196,7 +196,8 @@ LLM could later explain search moves in plain words for the tactics work.
 
 ## Known weaknesses
 
-- Python speed: ~1-1.5k iterations/s per core; 0.25 s is only ~300 iterations.
+- Python speed: about 5k iterations/s per core on the Mac mini since the
+  engine copy fix (2.5k before); time-budget rows above predate it.
 - Truncated-rollout value depends on the hand-tuned `evaluate`; pure eval is
   poor, so leaf values are noisy.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
@@ -219,10 +220,15 @@ play may have no simple rule.
    `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl` holds the last 400), so the
    default is now 1.0. Next, try c=1.4 against 1.0.
 2. Speed: 1 s beats 0.25 s 139-60, so more iterations per second is the
-   surest strength gain. Profile `apply_action`, determinization and the
-   rollout first, then search one game on all cores (root parallelization).
-   Tune at the longer budget afterwards, since the best settings change with
-   budget (c=0.4 was best at 0.25 s and loses at 2,000 iterations).
+   surest strength gain. Done: `dataclasses.replace` was half of search
+   time; a direct field copy in the engine (`_replace`) plus faster bridge
+   counting makes the search 2.2x faster (2,500 to 5,400 iterations/s at
+   1,000 iterations on the Mac mini, 30 positions, 3 alternating runs each)
+   with the same moves at every position. The rest of the profile is spread
+   over legal-action generation, state copies and determinization. Next,
+   search one game on all cores (root parallelization). Tune at the longer
+   budget afterwards, since the best settings change with budget (c=0.4 was
+   best at 0.25 s and loses at 2,000 iterations).
 3. Strength ideas not yet tried: progressive bias from `evaluate` at
    expansion, MO-ISMCTS (separate trees per player) to reduce strategy
    fusion, opponent-hand inference in determinizations.
