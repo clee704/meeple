@@ -1,12 +1,15 @@
-"""The greedy agent plus rules of thumb from lab/TACTICS.md, to measure
-whether a rule helps on its own.
+"""An agent plus rules of thumb from lab/TACTICS.md, to measure whether a
+rule helps on its own.
 
-Tournament spec: `rules:NAME[,NAME...]`, e.g. `rules:timing`. Each rule sees
-the state and greedy's choice and returns a replacement action or None; the
-first replacement wins.
+Tournament spec: `rules:NAME[,NAME...][@BASE]`, e.g. `rules:timing` (greedy
+base) or `rules:take3@ismcts:seconds=0.25`. Each rule sees the state and the
+base agent's choice and returns None, a replacement action, or a list of
+allowed actions from which the base agent's preferred one is taken; the first
+rule that answers wins.
 """
 
 from lab import _env  # noqa: F401
+from lab.ismcts import ISMCTSAgent, _player_key
 from meeple.ai.base import Agent
 from meeple.ai.heuristic import HeuristicAgent
 from meeple.games.kahuna.engine import (
@@ -64,7 +67,7 @@ def noremove1(s, greedy_action: int) -> int | None:
     """Rule 8: no removals before scoring 1."""
     if s.scoring_count > 0 or not _is_remove(greedy_action):
         return None
-    return _greedy_among(s, [a for a in s.legal_actions() if not _is_remove(a)])
+    return [a for a in s.legal_actions() if not _is_remove(a)]
 
 
 def holdhand(s, greedy_action: int) -> int | None:
@@ -74,7 +77,7 @@ def holdhand(s, greedy_action: int) -> int | None:
         return None
     if _control(s.apply_action(greedy_action)) != _control(s):
         return None
-    return _greedy_among(s, [a for a in s.legal_actions() if a >= DRAW_BLIND])
+    return [a for a in s.legal_actions() if a >= DRAW_BLIND]
 
 
 def keep2(s, greedy_action: int) -> int | None:
@@ -98,7 +101,17 @@ def small1(s, greedy_action: int) -> int | None:
     small = [a for a in s.legal_actions() if _is_place(a) and SMALL & set(BRIDGES[a % NUM_BRIDGES])]
     if not small or greedy_action in small:
         return None
-    return _greedy_among(s, small)
+    return small
+
+
+def take3(s, base_action: int) -> list[int] | None:
+    """With one card left in the pile and face-up row before scoring 3, never
+    skip: whoever takes that card gets the game's last turn."""
+    if base_action != SKIP or s.scoring_count != 2:
+        return None
+    if len(s.pile) + sum(f is not None for f in s.face_up) != 1:
+        return None
+    return [a for a in s.legal_actions() if a != SKIP]
 
 
 RULES = {
@@ -107,21 +120,38 @@ RULES = {
     "holdhand": holdhand,
     "keep2": keep2,
     "small1": small1,
+    "take3": take3,
 }
 
 
 class RuleAgent(Agent):
-    def __init__(self, names: list[str]):
+    def __init__(self, names: list[str], base: Agent | None = None):
         unknown = set(names) - RULES.keys()
         if unknown:
             raise ValueError(f"unknown rules {sorted(unknown)}; known: {sorted(RULES)}")
-        self._greedy = HeuristicAgent(evaluate)
+        self._base = base or HeuristicAgent(evaluate)
         self._rules = [RULES[n] for n in names]
 
     def select_action(self, state, rng):
-        action = self._greedy.select_action(state, rng)
+        if isinstance(self._base, ISMCTSAgent):
+            self._base.last_root = None
+        action = self._base.select_action(state, rng)
         for rule in self._rules:
             override = rule(state, action)
+            if isinstance(override, list):
+                override = self._preferred(state, override)
             if override is not None:
                 return override
         return action
+
+    def _preferred(self, state, actions: list[int]) -> int | None:
+        root = getattr(self._base, "last_root", None)
+        if root is None:
+            return _greedy_among(state, actions)
+        me = state.current_player()
+
+        def visits(a):
+            ch = root.children.get(_player_key(me, a, me))
+            return ch.visits if ch is not None else 0
+
+        return max(actions, key=visits, default=None)

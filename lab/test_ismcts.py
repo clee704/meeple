@@ -78,6 +78,8 @@ class ISMCTSTest(unittest.TestCase):
             for i in range(2):
                 row = play_game((f"rules:{name}", "greedy", 11, i, False))
                 self.assertIn(row["result"], {"win", "loss", "draw"})
+        row = play_game(("rules:take3@ismcts:iterations=30", "greedy", 11, 0, False))
+        self.assertIn(row["result"], {"win", "loss", "draw"})
 
     def test_game_log_replays(self):
         row = play_game(("ismcts:iterations=30", "greedy", 3, 1, True))

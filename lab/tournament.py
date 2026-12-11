@@ -2,9 +2,9 @@
 
     python3 -m lab.tournament A B [--games N] [--seed S] [--workers W] [--log PATH]
 
-Agent specs: `random`, `greedy`, `rules:NAME,...` (greedy plus rules from
-lab/rules.py), or `ismcts[:key=value,...]` with keys from ISMCTSAgent's
-constructor, e.g. `ismcts:iterations=200,rollout=trunc`.
+Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
+greedy, plus rules from lab/rules.py), or `ismcts[:key=value,...]` with keys
+from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
@@ -52,7 +52,8 @@ def make_agent(spec: str) -> Agent:
     if name == "greedy":
         return HeuristicAgent(evaluate)
     if name == "rules":
-        return RuleAgent(args.split(","))
+        names, _, base = args.partition("@")
+        return RuleAgent(names.split(","), make_agent(base) if base else None)
     if name == "ismcts":
         kwargs = {}
         for item in filter(None, args.split(",")):
