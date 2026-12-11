@@ -166,8 +166,9 @@ steeply with time past 0.25 s, so a faster engine buys strength directly.
 
 ### LLM player
 
-`lab/llm.py` asks a Claude model through the `claude` CLI for each decision
-(`llm:model=sonnet`, `opus` or a full model ID). The system prompt holds the
+`lab/llm.py` asks a model for each decision, through the `claude` CLI
+(`llm:model=sonnet`, `opus` or a full model ID) or the Codex CLI
+(`llm:cli=codex,model=gpt-6.2-astra,effort=xhigh`). The system prompt holds the
 rules from `RULES.md` (about 1,870 words); each decision gets a text position
 (islands, all bridge lines, hands, face-up row, discards, the opponent's last
 turn) and the numbered legal actions, and the reply ends with
@@ -180,12 +181,15 @@ search setting; its games use seed 61, the greedy games seed 60.
 | Sonnet 5.5 | ismcts 300 it | 0-4-0 | 0-3, 0-6, 0-3, 0-3 | 8.9 | 0.90 |
 | Opus 5.5 | ismcts 300 it | 1-3-0 | 0-3, 1-3, 0-6, 4-0 | 14.1 | 2.22 |
 | Fable 5.2 | ismcts 300 it | 1-3-0 | 11-0, 0-4, 1-3, 0-3 | 14.7 | 4.39 |
+| Astra (gpt-6.2-astra, xhigh, Codex) | ismcts 300 it | 2-2-0 | 2-3, 3-1, 2-3, 13-0 | 15.9 | n/a |
 
 Costs are the CLI's estimates at API prices; the CLI did not recognize the
-Fable 5.2 ID, so its price is unverified. Over 924 decisions no model gave an
-illegal or unparseable move. Opus and Fable each took a game from the search
-where Sonnet took none, but 4 games cannot separate the three. All of them
-lose most games to the weakest search, so none is strong or cheap enough for
+Fable 5.2 ID, so its price is unverified. Astra ran on the Codex
+subscription, which reports no cost. Over 1,167 decisions no model gave an
+illegal or unparseable move. Astra split its games with the search (both wins
+as the second player), Opus and Fable each took one, and Sonnet took none,
+but 4 games cannot separate the models. All of them lose at least half their
+games to the weakest search, so none is strong or cheap enough for
 the benchmark ladder. Sonnet's stated reasons look one move ahead: it takes
 the bridge that wins control now and does not weigh the opponent's reply. An
 LLM could later explain search moves in plain words for the tactics work.
