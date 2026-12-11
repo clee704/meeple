@@ -1,8 +1,8 @@
 # Kahuna tactics from ISMCTS self-play
 
 Rules of thumb read off the AI's own games. Each comes with the statistic it
-rests on; none has yet been checked by building a rule-following agent and
-measuring it (see "Next" below).
+rests on. Rules 7, 8 and 9 were also added to the one-move greedy agent and
+measured; none made it stronger (see "Rule checks").
 
 ## Sources
 
@@ -10,10 +10,11 @@ measuring it (see "Next" below).
 |---|---|---|---|
 | A | 200 | ISMCTS 1,000 iterations/move vs itself (current defaults: MAST 0.5, 10-ply rollouts, c=0.4) | `lab/selfplay/p2-1k-selfplay.jsonl` (seed 20) |
 | B | 200 | ISMCTS 2,000 iterations/move, MAST 0.5, 20-ply rollouts, c=0.25 vs c=0.4 (c=0.4 won 135-64-1) | `lab/selfplay/p2-2k-mast-c025-vs-c04.jsonl` (seed 2) |
+| C | 200 | ISMCTS 2,000 iterations/move, current defaults, c=0.7 vs c=0.4 (c=0.7 won 119-80-1) | `lab/selfplay/p2-2k-c07-vs-c04.jsonl` (seed 3) |
 
-Both agents in A have equal strength, so A gives the win-rate figures. B's
-agents differ in strength, which inflates "leading wins" figures and hides
-the seat effect; B is used to confirm play patterns. Reports:
+Both agents in A have equal strength, so A gives the win-rate figures. The
+agents in B and C differ in strength, which inflates "leading wins" figures;
+B and C are used to confirm play patterns. Reports:
 `python3 -m lab.tactics LOG --out REPORT.md` (logs and reports are
 gitignored and regenerate from the seeds).
 
@@ -27,14 +28,16 @@ player with more islands scores the difference.
 ## Rules of thumb
 
 1. **The first player has an edge.** Seat 0 won 59% of A (118/200) and 58%
-   of 1,000 equal-time games at 0.25 s/move.
+   of 1,000 equal-time games at 0.25 s/move (57% of C).
 2. **Win the first scoring.** The player leading in islands at scoring 1 won
    65% of A's 133 games that had a leader.
 3. **Take the small islands first.** ALOA and LALE (3 lines, 2 bridges
-   control them) are held at scoring 1 in 89% and 82% of A (76% and 80% in B).
+   control them) are held at scoring 1 in 89% and 82% of A (76% and 80% in B,
+   86% and 77% in C).
    The 5-line islands follow (59-79%).
 4. **Leave ELAI for later.** ELAI (6 lines, needs 4 bridges) is held at
-   scoring 1 in only 12% of A (10% in B), but in 74% by the final scoring.
+   scoring 1 in only 12% of A (10% in B, 12% in C), but in 74% by the final
+   scoring.
 5. **The 4-line islands stay contested.** COCO, DUDA and GOLA have a
    controller at the final scoring in only 63-71% of A (60-68% in B); every
    other island has one in 74-94%. Control needs 3 of the 4 lines, so a 2-2
@@ -53,8 +56,26 @@ player with more islands scores the difference.
 9. **Close the round when ahead; stall when behind before the end.** With one
    card left, a mover ahead in islands takes it (firing the scoring) 86% of
    the time before scoring 1 and 88% before scoring 3. A mover behind before
-   scoring 3 takes it only 39% of the time (47% in B) and skips instead.
+   scoring 3 takes it only 39% of the time (47% in B, 42% in C) and skips
+   instead.
    Overall, skips rise from 2% of turn ends in round 1 to 10% in round 3.
+
+## Rule checks
+
+Each version below was added to the one-move greedy agent and played
+against plain greedy for 2,000 games (`rules:NAME` in `lab.tournament`;
+code in `lab/rules.py`). A score above 0.5 means the rule helps.
+
+| Rule | Version tested | Score (95% CI) | What happened |
+|---|---|---|---|
+| 9 | With one card left, take it when ahead; skip when behind before scoring 3 | 0.512 (0.490-0.534) | Greedy already takes when ahead and skips when behind before scorings 1 and 2; the rule changed a move 77 times in 400 games, all behind before scoring 3 |
+| 8 | No removals before scoring 1 | 0.517 (0.496-0.539) | Greedy removed before scoring 1 only 15 times in 200 games |
+| 7 | After scoring 1, place a bridge only when it changes an island's control | 0.261 (0.242-0.281) | Blocked about 19 greedy placements per game |
+| 7 | The same, applied only when placing would leave fewer than 2 cards | 0.496 (0.475-0.518) | No measurable effect |
+
+Rules 7-9 describe the search's play, but none of them alone makes a
+one-move player stronger, and the blunt version of rule 7 makes it much
+weaker.
 
 ## What the rules do not cover
 
@@ -68,7 +89,6 @@ player with more islands scores the difference.
 
 ## Next
 
-- Validate rules 3, 7, 8 and 9 by adding each to the greedy agent and
-  measuring it against plain greedy (and against short-budget ISMCTS).
+- Check rule 3 the same way.
 - Classify the empty-pile positions (taking a card the opponent needs vs a
   card for one's own island, skip vs take) to turn the endgame into rules.

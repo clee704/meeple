@@ -125,6 +125,8 @@ on the Mac, all with `re=16, c=0.4`.
 | MAST e=0.5, 5 plies | MAST e=0.5, 10 plies | 63-136-1 | 0.32 (0.26-0.39) |
 | 500 it, MAST e=0.5, 10 plies | 500 it, MAST e=0.5, 20 plies | 118-82-0 | 0.59 (0.52-0.66) |
 | 2,000 it, MAST, 20 plies, c=0.25 (server) | same, c=0.4 | 64-135-1 | 0.32 (0.26-0.39) |
+| MAST e=0.5, 10 plies, c=0.7 | same, c=0.4 | 101-98-1 | 0.51 (0.44-0.58) |
+| 2,000 it, MAST e=0.5, 10 plies, c=0.7 (server) | same, c=0.4 | 119-80-1 | 0.60 (0.53-0.66) |
 
 Findings:
 
@@ -136,6 +138,8 @@ Findings:
   as well as more iterations.
 - Lower exploration stops helping at 2,000 iterations: c=0.25 loses to 0.4
   about 1:2 (2.4 s/call on the server, 80 min for 200 games with 12 workers).
+  Higher exploration helps there: c=0.7 beats 0.4 (0.60), and the two tie at
+  0.25 s.
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
@@ -161,12 +165,11 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 ## Next steps
 
-1. Finish the c check at 2,000 iterations (c=0.7 vs 0.4 is running on the
-   server with the current defaults, logging to
-   `lab/selfplay/p2-2k-c07-vs-c04.jsonl`); add its games to the tactics
-   report.
-2. Validate the rules in `lab/TACTICS.md` by adding each one to the greedy
-   agent and measuring it against plain greedy.
+1. Finish the c check: c=1.0 vs 0.7 at 2,000 iterations is running on the
+   server (seed 4, `lab/selfplay/p2-2k-c10-vs-c07.jsonl`). Set the `c`
+   default to 0.7, or 1.0 if it wins.
+2. Rules 7, 8 and 9 added to the greedy agent did not make it stronger
+   (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Rule 3 is unchecked.
 3. Classify the empty-pile endgame positions (the search's most confident
    departures from greedy) into rules.
 4. Strength ideas not yet tried: progressive bias from `evaluate` at
@@ -181,6 +184,7 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 Phase 1 and phase 2 tuning are committed on `kahuna-lab` (11b2b76 agent and
 harness, f960dd3 game logs, f9d6151 tactics report, 88633b4 MAST, f75d346
-tuned defaults). First tactics write-up: `lab/TACTICS.md`. An old Linux venv
+tuned defaults), with the tactics write-up `lab/TACTICS.md` and its rule
+checks. An old Linux venv
 from the previous project setup remains on the Mac at `/tmp/meeple-linux-venv.IPJV`
 (9.6 GB) pending a decision to delete it. Next action: step 1 above.

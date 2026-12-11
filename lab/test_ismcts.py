@@ -5,6 +5,7 @@ import unittest
 
 from lab import _env  # noqa: F401
 from lab.ismcts import ISMCTSAgent, _player_key
+from lab.rules import RULES
 from lab.tactics import Report
 from lab.tournament import play_game
 from meeple.games.kahuna.engine import DISCARD_BASE, KahunaGame
@@ -71,6 +72,12 @@ class ISMCTSTest(unittest.TestCase):
         for i, spec in enumerate(["ismcts:iterations=20", "ismcts:iterations=20,rollout=trunc"]):
             row = play_game((spec, "random", 7, i, False))
             self.assertIn(row["result"], {"win", "loss", "draw"})
+
+    def test_rule_agent_plays_full_games(self):
+        for name in RULES:
+            for i in range(2):
+                row = play_game((f"rules:{name}", "greedy", 11, i, False))
+                self.assertIn(row["result"], {"win", "loss", "draw"})
 
     def test_game_log_replays(self):
         row = play_game(("ismcts:iterations=30", "greedy", 3, 1, True))
