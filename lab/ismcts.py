@@ -12,6 +12,7 @@ Stateless across calls, as `meeple.ai.base.Agent` requires.
 import math
 import random
 import time
+from concurrent.futures import ProcessPoolExecutor
 
 from lab import _env  # noqa: F401  (sys.path + torch stub)
 from meeple.ai.base import Agent
@@ -45,6 +46,20 @@ def _sample_chance(state: KahunaState, rng: random.Random) -> KahunaState:
     return state.apply_action(ISLANDS.index(rng.choice(state.pile)))
 
 
+# One pool per size, shared by every agent in the process (the play server
+# makes an agent per match).
+_POOLS: dict[int, ProcessPoolExecutor] = {}
+
+
+def _search_tree(params: dict, state: KahunaState, seed: int):
+    """One independent search for `trees` > 1: its iteration count and the
+    root children's (key, visits, reward, avail, mover)."""
+    agent = ISMCTSAgent(**params)
+    root = agent.search(state, random.Random(seed))
+    children = [(k, n.visits, n.reward, n.avail, n.mover) for k, n in root.children.items()]
+    return agent.last_iterations, children
+
+
 class ISMCTSAgent(Agent):
     def __init__(
         self,
@@ -57,6 +72,8 @@ class ISMCTSAgent(Agent):
         margin_weight: float = 0.0,
         resample_every: int = 16,
         mast_eps: float = 0.5,
+        trees: int = 1,
+        parallel: int = 0,
     ):
         """`iterations` (and optionally `seconds`, whichever ends first)
         bound each decision. `rollout` is "random" (to terminal) or "trunc"
@@ -69,7 +86,25 @@ class ISMCTSAgent(Agent):
         far in this search (MAST, per player and action id) with probability
         1 - mast_eps, and a uniform random one otherwise. Defaults are the
         strongest settings measured (lab/NOTES.md): at 2,000 iterations
-        c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4."""
+        c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4.
+
+        `trees` > 1 runs that many independent searches, each with the full
+        budget, and picks by their summed root visits (root
+        parallelization). They run one after another, or with `parallel`
+        set, at once in a process pool."""
+        self._params = {
+            "iterations": iterations,
+            "seconds": seconds,
+            "c": c,
+            "rollout": rollout,
+            "rollout_plies": rollout_plies,
+            "eval_scale": eval_scale,
+            "margin_weight": margin_weight,
+            "resample_every": resample_every,
+            "mast_eps": mast_eps,
+        }
+        self.trees = trees
+        self.parallel = bool(parallel)
         self.iterations = iterations
         self.seconds = seconds
         self.c = c
@@ -212,12 +247,35 @@ class ISMCTSAgent(Agent):
         self.last_iterations = i
         return root
 
+    def _search_trees(self, state: KahunaState, rng: random.Random) -> Node:
+        seeds = [rng.getrandbits(64) for _ in range(self.trees)]
+        if self.parallel:
+            pool = _POOLS.get(self.trees)
+            if pool is None:
+                pool = _POOLS[self.trees] = ProcessPoolExecutor(self.trees)
+            n = self.trees
+            results = list(pool.map(_search_tree, [self._params] * n, [state] * n, seeds))
+        else:
+            results = [_search_tree(self._params, state, seed) for seed in seeds]
+        root = Node(CHANCE)
+        self.last_iterations = 0
+        for iterations, children in results:
+            self.last_iterations += iterations
+            for key, visits, reward, avail, mover in children:
+                child = root.children.get(key)
+                if child is None:
+                    child = root.children[key] = Node(mover)
+                child.visits += visits
+                child.reward += reward
+                child.avail += avail
+        return root
+
     def select_action(self, state: KahunaState, rng: random.Random) -> int:
         legal = state.legal_actions()
         if len(legal) == 1:
             return legal[0]
         me = state.current_player()
-        root = self.search(state, rng)
+        root = self.search(state, rng) if self.trees == 1 else self._search_trees(state, rng)
         self.last_root = root
         best, best_visits = [], -1
         for a in legal:

@@ -37,6 +37,16 @@ class ISMCTSTest(unittest.TestCase):
             a = ISMCTSAgent(iterations=50).select_action(s, random.Random(seed))
             self.assertIn(a, s.legal_actions())
 
+    def test_trees_sum_root_visits(self):
+        s = _advance(1, 13)
+        for parallel in (0, 1):
+            agent = ISMCTSAgent(iterations=40, trees=2, parallel=parallel)
+            a = agent.select_action(s, random.Random(0))
+            self.assertIn(a, s.legal_actions())
+            self.assertEqual(agent.last_iterations, 80)
+            visits = sum(ch.visits for ch in agent.last_root.children.values())
+            self.assertEqual(visits, 80)
+
     def test_tree_keys_are_root_observations(self):
         s = _advance(2, 40)
         me = s.current_player()
