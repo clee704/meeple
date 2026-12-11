@@ -1,0 +1,76 @@
+"""Run from the repo root: python3 -m unittest discover -s lab"""
+
+import random
+import unittest
+
+from lab import _env  # noqa: F401
+from lab.ismcts import ISMCTSAgent, _player_key
+from lab.tournament import play_game
+from meeple.games.kahuna.engine import DISCARD_BASE, KahunaGame
+
+
+def _advance(seed: int, decisions: int):
+    rng = random.Random(seed)
+    s = KahunaGame().new_initial_state()
+    n = 0
+    while not s.is_terminal():
+        if s.current_player() < 0:
+            o, p = zip(*s.chance_outcomes(), strict=True)
+            s = s.apply_action(rng.choices(o, p)[0])
+        elif n >= decisions:
+            return s
+        else:
+            s = s.apply_action(rng.choice(s.legal_actions()))
+            n += 1
+    return s
+
+
+class ISMCTSTest(unittest.TestCase):
+    def test_returns_legal_action(self):
+        for seed in range(5):
+            s = _advance(seed, 10 * seed + 3)
+            if s.is_terminal():
+                continue
+            a = ISMCTSAgent(iterations=50).select_action(s, random.Random(seed))
+            self.assertIn(a, s.legal_actions())
+
+    def test_tree_keys_are_root_observations(self):
+        s = _advance(2, 40)
+        me = s.current_player()
+        agent = ISMCTSAgent(iterations=200, rollout="trunc")
+        agent.select_action(s, random.Random(0))
+        root = agent.last_root
+        legal_keys = {_player_key(me, a, me) for a in s.legal_actions()}
+        self.assertTrue(set(root.children) <= legal_keys)
+        # Below the root, opponent discards must be masked and opponent
+        # blind draws must not reveal the card.
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            for key, child in node.children.items():
+                if key.startswith(f"{1 - me}:"):
+                    self.assertFalse(
+                        key.split(":")[1].isdigit() and int(key.split(":")[1]) >= DISCARD_BASE
+                    )
+                if key.startswith(f"chance:hand{1 - me}"):
+                    self.assertNotIn("=", key)
+                stack.append(child)
+
+    def test_single_legal_action_skips_search(self):
+        agent = ISMCTSAgent(iterations=10)
+        for seed in range(20):
+            s = _advance(seed, 30)
+            if not s.is_terminal() and len(s.legal_actions()) == 1:
+                agent.last_root = None
+                agent.select_action(s, random.Random(0))
+                self.assertIsNone(agent.last_root)
+                return
+
+    def test_full_games_run(self):
+        for i, spec in enumerate(["ismcts:iterations=20", "ismcts:iterations=20,rollout=trunc"]):
+            row = play_game((spec, "random", 7, i))
+            self.assertIn(row["result"], {"win", "loss", "draw"})
+
+
+if __name__ == "__main__":
+    unittest.main()
