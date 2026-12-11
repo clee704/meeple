@@ -1,13 +1,15 @@
-"""A Kahuna agent that asks an LLM (through the `claude` CLI) for each move.
+"""A Kahuna agent that asks an LLM (through the `claude` or `codex` CLI) for each move.
 
-Tournament spec: `llm[:model=sonnet,log=PATH]`. Each non-forced decision is
-one `claude -p` call with no tools and no settings: the system prompt is the
-rule sections of meeple/games/kahuna/RULES.md, and the message describes the
-position from the player's own view, the opponent's last turn, and the
-numbered legal actions. The reply must end with `MOVE: <number>`. An
+Tournament spec: `llm[:model=sonnet,cli=claude,effort=E,log=PATH]`. Each
+non-forced decision is one `claude -p` call with no tools and no settings, or
+with `cli=codex` one `codex exec` call (see `_codex_home`). The system prompt
+is the rule sections of meeple/games/kahuna/RULES.md, and the message
+describes the position from the player's own view, the opponent's last turn,
+and the numbered legal actions. The reply must end with `MOVE: <number>`. An
 unparseable or illegal reply is retried once; after that the greedy agent
 moves, and the fallback is counted in the log. With `log`, every decision
 (prompt, reply, chosen action, cost) is appended to PATH as one JSON line.
+Codex runs on the user's subscription and reports no cost.
 """
 
 import json
@@ -167,13 +169,49 @@ def describe_position(state, me: int) -> str:
     return "\n".join(lines)
 
 
+_CODEX_FEATURES_OFF = (
+    "shell_tool", "apps", "browser_use", "browser_use_external", "computer_use",
+    "in_app_browser", "image_generation", "view_image", "plugins", "goals", "hooks",
+    "skill_search",
+)  # fmt: skip
+
+
+def _codex_home() -> str:
+    """A CODEX_HOME holding only a link to the user's login and a game config.
+
+    The user's own CODEX_HOME carries a global AGENTS.md (personal context) that
+    must not reach the game prompts; `--ignore-user-config` does not skip it.
+    """
+    home = tempfile.mkdtemp(prefix="kahuna-codex-home-")
+    os.symlink(os.path.expanduser("~/.codex/auth.json"), os.path.join(home, "auth.json"))
+    features = "\n".join(f"{name} = false" for name in _CODEX_FEATURES_OFF)
+    with open(os.path.join(home, "config.toml"), "w") as f:
+        f.write(
+            'web_search = "disabled"\n'
+            f"developer_instructions = {json.dumps(SYSTEM_PROMPT, ensure_ascii=False)}\n"
+            f"\n[features]\n{features}\n"
+        )
+    return home
+
+
 class LLMAgent(Agent):
-    def __init__(self, model: str = "sonnet", log: str | None = None, timeout: float = 600):
+    def __init__(
+        self,
+        model: str = "sonnet",
+        log: str | None = None,
+        timeout: float = 600,
+        cli: str = "claude",
+        effort: str | None = None,
+    ):
         self.model = model
         self.log = log
-        self.timeout = timeout
+        self.timeout = float(timeout)
+        self.cli = cli
+        self.effort = effort
         self._fallback = HeuristicAgent(evaluate)
         self._cwd = tempfile.mkdtemp(prefix="kahuna-llm-")
+        if cli == "codex":
+            self._codex_home = _codex_home()
 
     def select_action(self, state, rng):
         legal = list(state.legal_actions())
@@ -208,6 +246,8 @@ class LLMAgent(Agent):
         return action
 
     def _ask(self, message: str) -> tuple[str | None, float, float]:
+        if self.cli == "codex":
+            return self._ask_codex(message)
         cmd = [
             "claude", "-p", "--model", self.model,
             "--system-prompt", SYSTEM_PROMPT,
@@ -224,3 +264,33 @@ class LLMAgent(Agent):
         except (subprocess.TimeoutExpired, json.JSONDecodeError):
             return None, 0.0, time.perf_counter() - t
         return data.get("result"), data.get("total_cost_usd") or 0.0, time.perf_counter() - t
+
+    def _ask_codex(self, message: str) -> tuple[str | None, float, float]:
+        cmd = [
+            "codex", "exec", "--strict-config", "--ephemeral", "--skip-git-repo-check",
+            "--sandbox", "read-only", "-C", self._cwd, "--json", "-m", self.model,
+        ]  # fmt: skip
+        if self.effort:
+            cmd += ["-c", f'model_reasoning_effort="{self.effort}"']
+        t = time.perf_counter()
+        try:
+            out = subprocess.run(
+                [*cmd, "-"],
+                input=message,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "CODEX_HOME": self._codex_home},
+                timeout=self.timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return None, 0.0, time.perf_counter() - t
+        texts = []
+        for line in out.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            item = event.get("item") or {}
+            if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+                texts.append(item.get("text", ""))
+        return "\n".join(texts) or None, 0.0, time.perf_counter() - t

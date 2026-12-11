@@ -5,7 +5,7 @@
 Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
 greedy, plus rules from lab/rules.py), or `ismcts[:key=value,...]` with keys
 from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`, or
-`llm[:model=M,log=PATH]` (lab/llm.py).
+`llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
