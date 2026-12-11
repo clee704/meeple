@@ -64,6 +64,15 @@ def make_agent(spec: str) -> Agent:
             k, v = item.split("=")
             kwargs[k] = _coerce(v)
         return ISMCTSAgent(**kwargs)
+    if name == "rs":
+        # Imported here because it needs the kahuna_rs wheel.
+        from lab.rs_agent import RSAgent
+
+        kwargs = {}
+        for item in filter(None, args.split(",")):
+            k, v = item.split("=")
+            kwargs[k] = _coerce(v)
+        return RSAgent(**kwargs)
     raise ValueError(f"unknown agent spec {spec!r}")
 
 

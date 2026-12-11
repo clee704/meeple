@@ -1,0 +1,258 @@
+//! Python bindings. Every entry point takes the full action history from
+//! `KahunaGame().new_initial_state()` (player actions and chance outcomes)
+//! and replays it with the engine's legality checks.
+
+// Loops over islands and bridges index several parallel arrays at once.
+#![allow(clippy::needless_range_loop)]
+
+mod determinize;
+mod engine;
+mod eval;
+mod rng;
+mod search;
+
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+use engine::{replay, State, NUM_ISLANDS};
+use eval::NUM_FEATURES;
+use search::{Leaf, Params};
+
+fn err(e: String) -> PyErr {
+    PyValueError::new_err(e)
+}
+
+fn coefficients(coef: Option<Vec<f64>>) -> PyResult<[f64; NUM_FEATURES]> {
+    match coef {
+        None => Ok([0.0; NUM_FEATURES]),
+        Some(v) => v.try_into().map_err(|v: Vec<f64>| {
+            err(format!("coef needs {NUM_FEATURES} values, got {}", v.len()))
+        }),
+    }
+}
+
+fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
+    xs.iter().map(|&x| x.into()).collect()
+}
+
+/// ISMCTS with `ISMCTSAgent`'s parameters (without `trees`/`parallel`).
+/// `coef`/`intercept` are `lab/value_weights.json`'s, required for
+/// `leaf="fit"`.
+#[pyclass(frozen, name = "Searcher")]
+struct PySearcher {
+    params: Params,
+}
+
+#[pymethods]
+impl PySearcher {
+    #[new]
+    #[pyo3(signature = (
+        iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
+        eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
+        leaf="heuristic", coef=None, intercept=0.0
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        iterations: u64,
+        seconds: Option<f64>,
+        c: f64,
+        rollout: &str,
+        rollout_plies: u32,
+        eval_scale: f64,
+        margin_weight: f64,
+        resample_every: u64,
+        mast_eps: f64,
+        leaf: &str,
+        coef: Option<Vec<f64>>,
+        intercept: f64,
+    ) -> PyResult<Self> {
+        let random_rollout = match rollout {
+            "trunc" => false,
+            "random" => true,
+            _ => return Err(err(format!("unknown rollout {rollout:?}"))),
+        };
+        let leaf = match leaf {
+            "heuristic" => Leaf::Heuristic,
+            "fit" => Leaf::Fit,
+            _ => return Err(err(format!("unknown leaf {leaf:?}"))),
+        };
+        if leaf == Leaf::Fit && coef.is_none() {
+            return Err(err("leaf=\"fit\" needs coef".into()));
+        }
+        if resample_every == 0 {
+            return Err(err("resample_every must be at least 1".into()));
+        }
+        let coef = coefficients(coef)?;
+        Ok(PySearcher {
+            params: Params {
+                iterations,
+                seconds,
+                c,
+                random_rollout,
+                rollout_plies,
+                eval_scale,
+                margin_weight,
+                resample_every,
+                mast_eps,
+                leaf,
+                coef,
+                intercept,
+            },
+        })
+    }
+
+    /// Searches the decision after `history` and returns (action,
+    /// iterations, [(action, visits, summed reward) per root child]).
+    fn search(
+        &self,
+        py: Python<'_>,
+        history: Vec<i64>,
+        seed: u64,
+    ) -> PyResult<(i64, u64, RootStats)> {
+        let params = &self.params;
+        let outcome = py.detach(move || -> Result<search::Outcome, String> {
+            let (state, entries) = replay(&history)?;
+            if state.is_terminal() || state.is_pending() {
+                return Err("search needs a player to move".into());
+            }
+            search::Searcher::new(params, seed).search(&state, &entries)
+        });
+        let outcome = outcome.map_err(err)?;
+        let root = outcome
+            .root
+            .iter()
+            .map(|&(a, v, r)| (a as i64, v, r))
+            .collect();
+        Ok((outcome.action as i64, outcome.iterations, root))
+    }
+}
+
+type RootStats = Vec<(i64, u32, f64)>;
+type Head = (i64, Vec<i64>, i64, bool, Vec<i64>, i64);
+type Zones = (
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+    Vec<i64>,
+);
+type Counters = (f64, f64, i64, bool, i64, i64, i64, bool, bool);
+type Snapshot = (Head, Zones, Counters, (f64, f64, f64));
+
+fn snapshot(s: &State, coef: &[f64; NUM_FEATURES], intercept: f64) -> Snapshot {
+    let terminal = s.is_terminal();
+    let legal = if terminal || s.is_pending() {
+        Vec::new()
+    } else {
+        ints(s.legal_actions().as_slice())
+    };
+    let winner = if terminal { s.winner() as i64 } else { -2 };
+    let head = (
+        s.to_move as i64,
+        ints(&s.pending[..s.pending_len as usize]),
+        s.pending_reason as i64,
+        terminal,
+        legal,
+        winner,
+    );
+    let counts = |c: &[u8; NUM_ISLANDS]| ints(c);
+    let zones = (
+        ints(&s.bridges),
+        counts(&s.hands[0]),
+        counts(&s.hands[1]),
+        counts(&s.pile),
+        ints(&s.face_up),
+        counts(&s.discard),
+        counts(&s.hidden_discards[0]),
+        counts(&s.hidden_discards[1]),
+        counts(&s.faceup_takes[0]),
+        counts(&s.faceup_takes[1]),
+    );
+    let counters = (
+        s.scores[0],
+        s.scores[1],
+        s.scoring_count as i64,
+        s.previous_turn_was_skip,
+        s.final_turns_remaining as i64,
+        s.premature_winner as i64,
+        s.final_round_winner as i64,
+        s.played_card_this_turn,
+        s.discarded_this_turn,
+    );
+    let values = (
+        eval::evaluate(s, 0),
+        eval::evaluate(s, 1),
+        eval::logit(s, coef, intercept),
+    );
+    (head, zones, counters, values)
+}
+
+/// The state after every prefix of `history` (the initial state first), as
+/// nested tuples; `lab/check_kahuna_rs.py` builds the same from Python.
+#[pyfunction]
+#[pyo3(signature = (history, coef=None, intercept=0.0))]
+fn trace(history: Vec<i64>, coef: Option<Vec<f64>>, intercept: f64) -> PyResult<Vec<Snapshot>> {
+    let coef = coefficients(coef)?;
+    let mut s = State::new_initial();
+    let mut out = Vec::with_capacity(history.len() + 1);
+    out.push(snapshot(&s, &coef, intercept));
+    for (i, &a) in history.iter().enumerate() {
+        s.apply_checked(a)
+            .map_err(|e| err(format!("history[{i}]: {e}")))?;
+        out.push(snapshot(&s, &coef, intercept));
+    }
+    Ok(out)
+}
+
+/// One world sampled for `viewer`, as its full action history.
+#[pyfunction]
+fn resample(py: Python<'_>, history: Vec<i64>, viewer: usize, seed: u64) -> PyResult<Vec<i64>> {
+    py.detach(move || {
+        let (_, entries) = replay(&history)?;
+        let flow = determinize::compile(&entries, viewer);
+        let mut rng = rng::Rng::new(seed);
+        let mut out = Vec::new();
+        determinize::resample(&entries, &flow, viewer, &mut rng, &mut out)?;
+        Ok(out)
+    })
+    .map_err(err)
+}
+
+/// The opponent's hand (per-island counts) in each of `count` worlds
+/// sampled for `viewer`.
+#[pyfunction]
+fn resample_hands(
+    py: Python<'_>,
+    history: Vec<i64>,
+    viewer: usize,
+    seed: u64,
+    count: usize,
+) -> PyResult<Vec<Vec<i64>>> {
+    py.detach(move || {
+        let (_, entries) = replay(&history)?;
+        let flow = determinize::compile(&entries, viewer);
+        let mut rng = rng::Rng::new(seed);
+        let mut scratch = Vec::new();
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            let s = determinize::resample(&entries, &flow, viewer, &mut rng, &mut scratch)?;
+            out.push(ints(&s.hands[1 - viewer]));
+        }
+        Ok(out)
+    })
+    .map_err(err)
+}
+
+#[pymodule]
+fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PySearcher>()?;
+    m.add_function(wrap_pyfunction!(trace, m)?)?;
+    m.add_function(wrap_pyfunction!(resample, m)?)?;
+    m.add_function(wrap_pyfunction!(resample_hands, m)?)?;
+    Ok(())
+}
