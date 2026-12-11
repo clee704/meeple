@@ -5,6 +5,7 @@ import unittest
 
 from lab import _env  # noqa: F401
 from lab.ismcts import ISMCTSAgent, _player_key
+from lab.tactics import Report
 from lab.tournament import play_game
 from meeple.games.kahuna.engine import DISCARD_BASE, KahunaGame
 
@@ -88,6 +89,14 @@ class ISMCTSTest(unittest.TestCase):
         self.assertTrue(s.is_terminal())
         self.assertEqual(list(s.scores), game["scores"])
         self.assertEqual(s.winner(), game["winner"])
+
+    def test_tactics_report(self):
+        report = Report()
+        for i in range(2):
+            report.add_game(play_game(("ismcts:iterations=30", "greedy", 5, i, True))["game"], 2)
+        text = report.markdown(positions=3)
+        self.assertIn("- Games: 2;", text)
+        self.assertIn("## Turn shape by round", text)
 
 
 if __name__ == "__main__":
