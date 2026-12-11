@@ -168,8 +168,10 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 1. Finish the c check: c=1.0 vs 0.7 at 2,000 iterations is running on the
    server (seed 4, `lab/selfplay/p2-2k-c10-vs-c07.jsonl`). Set the `c`
    default to 0.7, or 1.0 if it wins.
-2. Rules 7, 8 and 9 added to the greedy agent did not make it stronger
-   (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Rule 3 is unchecked.
+2. Rules 3, 7, 8 and 9 added to the greedy agent did not make it stronger
+   (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Frequency rules read
+   off self-play have not transferred so far; the endgame study (step 3)
+   looks at single positions instead.
 3. Classify the empty-pile endgame positions (the search's most confident
    departures from greedy) into rules.
 4. Strength ideas not yet tried: progressive bias from `evaluate` at

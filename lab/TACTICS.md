@@ -1,8 +1,8 @@
 # Kahuna tactics from ISMCTS self-play
 
 Rules of thumb read off the AI's own games. Each comes with the statistic it
-rests on. Rules 7, 8 and 9 were also added to the one-move greedy agent and
-measured; none made it stronger (see "Rule checks").
+rests on. Rules 3, 7, 8 and 9 were also added to the one-move greedy agent
+and measured; none made it stronger (see "Rule checks").
 
 ## Sources
 
@@ -68,12 +68,13 @@ code in `lab/rules.py`). A score above 0.5 means the rule helps.
 
 | Rule | Version tested | Score (95% CI) | What happened |
 |---|---|---|---|
-| 9 | With one card left, take it when ahead; skip when behind before scoring 3 | 0.512 (0.490-0.534) | Greedy already takes when ahead and skips when behind before scorings 1 and 2; the rule changed a move 77 times in 400 games, all behind before scoring 3 |
-| 8 | No removals before scoring 1 | 0.517 (0.496-0.539) | Greedy removed before scoring 1 only 15 times in 200 games |
+| 3 | Before scoring 1, when placing, place a bridge touching ALOA or LALE if one is legal | 0.494 (0.472-0.516) | Changed 129 moves in 200 games |
 | 7 | After scoring 1, place a bridge only when it changes an island's control | 0.261 (0.242-0.281) | Blocked about 19 greedy placements per game |
 | 7 | The same, applied only when placing would leave fewer than 2 cards | 0.496 (0.475-0.518) | No measurable effect |
+| 8 | No removals before scoring 1 | 0.517 (0.496-0.539) | Greedy removed before scoring 1 only 15 times in 200 games |
+| 9 | With one card left, take it when ahead; skip when behind before scoring 3 | 0.512 (0.490-0.534) | Greedy already takes when ahead and skips when behind before scorings 1 and 2; the rule changed a move 77 times in 400 games, all behind before scoring 3 |
 
-Rules 7-9 describe the search's play, but none of them alone makes a
+Rules 3 and 7-9 describe the search's play, but none of them alone makes a
 one-move player stronger, and the blunt version of rule 7 makes it much
 weaker.
 
@@ -89,6 +90,5 @@ weaker.
 
 ## Next
 
-- Check rule 3 the same way.
 - Classify the empty-pile positions (taking a card the opponent needs vs a
   card for one's own island, skip vs take) to turn the endgame into rules.

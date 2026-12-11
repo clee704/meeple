@@ -13,9 +13,11 @@ from meeple.games.kahuna.engine import (
     DRAW_BLIND,
     FACEUP_BASE,
     ISLANDS,
+    NUM_BRIDGES,
     REMOVE_AA_BASE,
     SKIP,
 )
+from meeple.games.kahuna.graph import BRIDGES
 from meeple.games.kahuna.heuristic import evaluate
 
 
@@ -85,7 +87,27 @@ def keep2(s, greedy_action: int) -> int | None:
     return holdhand(s, greedy_action)
 
 
-RULES = {"timing": timing, "noremove1": noremove1, "holdhand": holdhand, "keep2": keep2}
+SMALL = {"ALOA", "LALE"}
+
+
+def small1(s, greedy_action: int) -> int | None:
+    """Rule 3: before scoring 1, when greedy places a bridge, place one that
+    touches ALOA or LALE if any is legal."""
+    if s.scoring_count > 0 or not _is_place(greedy_action):
+        return None
+    small = [a for a in s.legal_actions() if _is_place(a) and SMALL & set(BRIDGES[a % NUM_BRIDGES])]
+    if not small or greedy_action in small:
+        return None
+    return _greedy_among(s, small)
+
+
+RULES = {
+    "timing": timing,
+    "noremove1": noremove1,
+    "holdhand": holdhand,
+    "keep2": keep2,
+    "small1": small1,
+}
 
 
 class RuleAgent(Agent):
