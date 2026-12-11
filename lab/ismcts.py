@@ -52,11 +52,11 @@ class ISMCTSAgent(Agent):
         seconds: float | None = None,
         c: float = 0.4,
         rollout: str = "trunc",
-        rollout_plies: int = 20,
+        rollout_plies: int = 10,
         eval_scale: float = 10.0,
         margin_weight: float = 0.0,
         resample_every: int = 16,
-        mast_eps: float = 0.0,
+        mast_eps: float = 0.5,
     ):
         """`iterations` (and optionally `seconds`, whichever ends first)
         bound each decision. `rollout` is "random" (to terminal) or "trunc"

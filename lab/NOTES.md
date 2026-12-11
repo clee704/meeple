@@ -1,8 +1,8 @@
-# Kahuna lab (phase 1)
+# Kahuna lab
 
 Lean standalone lab on top of `meeple`'s Kahuna engine. Branch `kahuna-lab`
 (= `phase4-heuristic` + merge of `origin/phase4-determinizers`). Nothing under
-`meeple/` is changed; lab code is stdlib-only and uncommitted.
+`meeple/` is changed; lab code is stdlib-only.
 
 ## Running
 
@@ -14,11 +14,27 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tournament greedy random --games 100
     python3 -m lab.tournament ismcts:iterations=100000,seconds=0.25 greedy --games 40
     python3 -m lab.tournament ismcts:iterations=1000 ismcts:iterations=200 --workers 10
+    python3 -m lab.tournament ismcts ismcts --games 10 --log lab/selfplay/x.jsonl
+    python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
+
+On the Linux server (stdlib only, so no project environment is built):
+
+    offload run --name kahuna-x -- uv run --no-project --python 3.14 \
+      python -m lab.tournament A B --games 200 --workers 12 --seed N \
+      --log lab/selfplay/NAME.jsonl
+
+`--log` appends one JSON line per game (every action including chance
+outcomes, plus root visits and mean value per legal action at each searched
+decision); `lab/selfplay/` is gitignored because the games replay exactly
+from the seeds with iteration budgets. `lab.tactics` replays the logs and
+writes the Markdown report used for `lab/TACTICS.md`.
 
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
 `ismcts:key=value,...` with any `ISMCTSAgent` constructor argument
 (`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`, `rollout_plies`,
-`eval_scale`, `margin_weight`, `resample_every`). Each run appends a JSON line to
+`eval_scale`, `margin_weight`, `resample_every`, `mast_eps`). Spec strings
+mean the defaults at the time of the run, so older result lines that omit a
+parameter used older defaults. Each run appends a JSON line to
 `lab/results/<date>.jsonl` (`score` = (wins + draws/2)/games; `ci95` is a
 Wilson interval on that; `*_sec_per_call` averages over every call,
 including forced single-action calls).
@@ -92,8 +108,37 @@ Findings:
 - Single-comparison rows at n=40 have wide intervals; rows near 0.55-0.65
   (c=0.4, plies=10, re=64) are not significant.
 
+### Phase 2: MAST rollouts
+
+MAST keeps, per search, the average reward of each (player, action id) over
+the iterations that played it; with `mast_eps=e` a rollout ply takes the best
+legal action by that table with probability 1 - e and a random one otherwise
+(untried actions count as 1.0). 200 games per row, 0.25 s/decision, 10 workers
+on the Mac, all with `re=16, c=0.4`.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| MAST e=0.5, 20 plies | no MAST, 20 plies | 131-68-1 | 0.66 (0.59-0.72) |
+| MAST e=0.2, 20 plies | MAST e=0.5, 20 plies | 98-102-0 | 0.49 (0.42-0.56) |
+| MAST e=0.5, 40 plies | MAST e=0.5, 20 plies | 61-139-0 | 0.31 (0.25-0.37) |
+| MAST e=0.5, 10 plies | MAST e=0.5, 20 plies | 133-66-1 | 0.67 (0.60-0.73) |
+| MAST e=0.5, 5 plies | MAST e=0.5, 10 plies | 63-136-1 | 0.32 (0.26-0.39) |
+| 500 it, MAST e=0.5, 10 plies | 500 it, MAST e=0.5, 20 plies | 118-82-0 | 0.59 (0.52-0.66) |
+
+Findings:
+
+- MAST is the largest single gain so far; its rate (0.2 vs 0.5) does not
+  matter.
+- With MAST, 10 rollout plies is the clear optimum at equal time (5 and 20
+  both lose about 1:2 to it). It also wins at equal iterations (last row,
+  0.33 vs 0.45 s/call), so shorter rollouts give better values per iteration
+  as well as more iterations.
+- The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
+  above, consistent across rows (109-120 per 200).
+
 Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
-`rollout_plies=20`, `resample_every=16`, `c=0.4`, `eval_scale=10`).
+`rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=0.4`,
+`eval_scale=10`).
 
 ## Known weaknesses
 
