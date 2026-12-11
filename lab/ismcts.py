@@ -14,7 +14,10 @@ import random
 import time
 from concurrent.futures import ProcessPoolExecutor
 
-from lab import _env  # noqa: F401  (sys.path + torch stub)
+from lab import (
+    _env,  # noqa: F401  (sys.path + torch stub)
+    value,
+)
 from meeple.ai.base import Agent
 from meeple.framework.game import CHANCE
 from meeple.games.kahuna.engine import ISLANDS, NUM_ACTIONS, KahunaState, _LogNode
@@ -72,6 +75,7 @@ class ISMCTSAgent(Agent):
         margin_weight: float = 0.0,
         resample_every: int = 16,
         mast_eps: float = 0.5,
+        leaf: str = "heuristic",
         trees: int = 1,
         parallel: int = 0,
     ):
@@ -84,7 +88,9 @@ class ISMCTSAgent(Agent):
         costs about as much as a full random rollout). `mast_eps` > 0 makes
         rollout plies pick the legal action with the best average reward so
         far in this search (MAST, per player and action id) with probability
-        1 - mast_eps, and a uniform random one otherwise. Defaults are the
+        1 - mast_eps, and a uniform random one otherwise. `leaf` "fit"
+        replaces the truncated rollout's evaluate with lab/value.py's
+        fitted win probability p, as 2p - 1. Defaults are the
         strongest settings measured (lab/NOTES.md): at 2,000 iterations
         c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4.
 
@@ -102,6 +108,7 @@ class ISMCTSAgent(Agent):
             "margin_weight": margin_weight,
             "resample_every": resample_every,
             "mast_eps": mast_eps,
+            "leaf": leaf,
         }
         self.trees = trees
         self.parallel = bool(parallel)
@@ -114,6 +121,7 @@ class ISMCTSAgent(Agent):
         self.margin_weight = margin_weight
         self.resample_every = resample_every
         self.mast_eps = mast_eps
+        self.leaf = leaf
         self._mast: dict[int, list[float]] = {}
         self.last_root: Node | None = None
         self.last_iterations = 0
@@ -167,7 +175,10 @@ class ISMCTSAgent(Agent):
             plies += 1
         if s.is_terminal():
             return self._terminal_reward(s)
-        r0 = math.tanh(evaluate(s, 0) / self.eval_scale)
+        if self.leaf == "fit":
+            r0 = math.tanh(value.logit(s) / 2)  # 2p - 1
+        else:
+            r0 = math.tanh(evaluate(s, 0) / self.eval_scale)
         return (r0, -r0)
 
     # --- search -----------------------------------------------------------

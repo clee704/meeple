@@ -3,7 +3,10 @@
 import random
 import unittest
 
-from lab import _env  # noqa: F401
+from lab import (
+    _env,  # noqa: F401
+    value,
+)
 from lab.ismcts import ISMCTSAgent, _player_key
 from lab.llm import SYSTEM_PROMPT, describe_position
 from lab.rules import RULES
@@ -46,6 +49,12 @@ class ISMCTSTest(unittest.TestCase):
             self.assertEqual(agent.last_iterations, 80)
             visits = sum(ch.visits for ch in agent.last_root.children.values())
             self.assertEqual(visits, 80)
+
+    def test_fitted_leaf(self):
+        s = _advance(1, 13)
+        agent = ISMCTSAgent(iterations=60, leaf="fit")
+        self.assertIn(agent.select_action(s, random.Random(0)), s.legal_actions())
+        self.assertLess(abs(value.logit(s)), 10.0)
 
     def test_tree_keys_are_root_observations(self):
         s = _advance(2, 40)
