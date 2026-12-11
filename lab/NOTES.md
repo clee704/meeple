@@ -156,6 +156,32 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 `rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=0.7`,
 `eval_scale=10`).
 
+### Time scaling
+
+Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
+workers on the Mac: 139-60-1, score 0.70 (0.63-0.76). Strength still rises
+steeply with time past 0.25 s, so a faster engine buys strength directly.
+
+### LLM player
+
+`lab/llm.py` asks Claude Sonnet through the `claude` CLI for each decision. The
+system prompt holds the rules from `RULES.md` (about 1,870 words); each
+decision gets a text position (islands, all bridge lines, hands, face-up row,
+discards, the opponent's last turn) and the numbered legal actions, and the
+reply ends with `MOVE: <number>`.
+
+| A | B | A W-L-D | Final scores (A-B) |
+|---|---|---|---|
+| Sonnet | greedy (seed 60) | 3-1-0 | 9-0, 9-0, 2-0, 1-2 |
+| Sonnet | ismcts 300 it, about the 0.25 s level (seed 61) | 0-4-0 | 0-3, 0-6, 0-3, 0-3 |
+
+Over 459 decisions Sonnet gave no illegal or unparseable move. Each decision
+took about 8.7 s and $0.015 at API prices, about $0.85 per game. Its stated
+reasons look one move ahead: it takes the bridge that wins control now and
+does not weigh the opponent's reply. It sits between greedy and the weakest
+search, so it is too weak and slow for the benchmark ladder. It could later
+explain search moves in plain words for the tactics work.
+
 ## Known weaknesses
 
 - Python speed: ~1-1.5k iterations/s per core; 0.25 s is only ~300 iterations.
@@ -181,14 +207,14 @@ play may have no simple rule.
    400 more games run on the server (seed 41,
    `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl`). Raise the default if the
    600-game interval excludes 0.5, then try c=1.4 against the winner.
-2. Time scaling: 1 s against 0.25 s per move (seed 50,
-   `lab/selfplay/scale-1s-vs-025.jsonl`). If more time keeps winning clearly,
-   speed work (a faster engine, one game searched on all cores) buys strength
-   directly. Tune at the longer budget then, since the best settings change
-   with budget (c=0.4 was best at 0.25 s and loses at 2,000 iterations).
+2. Speed: 1 s beats 0.25 s 139-60, so more iterations per second is the
+   surest strength gain. Profile `apply_action`, determinization and the
+   rollout first, then search one game on all cores (root parallelization).
+   Tune at the longer budget afterwards, since the best settings change with
+   budget (c=0.4 was best at 0.25 s and loses at 2,000 iterations).
 3. Strength ideas not yet tried: progressive bias from `evaluate` at
    expansion, MO-ISMCTS (separate trees per player) to reduce strategy
-   fusion, opponent-hand inference in determinizations, root parallelization.
+   fusion, opponent-hand inference in determinizations.
 4. Keep a fixed benchmark ladder (greedy, tuned 0.25 s, tuned 1 s) to track
    strength across versions.
 5. A policy/value net trained on the logged games is the longer-term path;
@@ -204,4 +230,6 @@ play may have no simple rule.
 Phase 1 and phase 2 tuning are committed on `kahuna-lab`, with the tactics
 write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
 agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=0.7.
-Next action: steps 1 and 2 above.
+`lab/play.py` serves the meeple web app for human games against the search
+(2 s per move by default), and `lab/llm.py` adds a Sonnet player.
+Next action: record the 600-game c result (step 1), then speed (step 2).
