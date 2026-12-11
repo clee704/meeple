@@ -124,6 +124,7 @@ on the Mac, all with `re=16, c=0.4`.
 | MAST e=0.5, 10 plies | MAST e=0.5, 20 plies | 133-66-1 | 0.67 (0.60-0.73) |
 | MAST e=0.5, 5 plies | MAST e=0.5, 10 plies | 63-136-1 | 0.32 (0.26-0.39) |
 | 500 it, MAST e=0.5, 10 plies | 500 it, MAST e=0.5, 20 plies | 118-82-0 | 0.59 (0.52-0.66) |
+| 2,000 it, MAST, 20 plies, c=0.25 (server) | same, c=0.4 | 64-135-1 | 0.32 (0.26-0.39) |
 
 Findings:
 
@@ -133,6 +134,8 @@ Findings:
   both lose about 1:2 to it). It also wins at equal iterations (last row,
   0.33 vs 0.45 s/call), so shorter rollouts give better values per iteration
   as well as more iterations.
+- Lower exploration stops helping at 2,000 iterations: c=0.25 loses to 0.4
+  about 1:2 (2.4 s/call on the server, 80 min for 200 games with 12 workers).
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
@@ -158,32 +161,26 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 ## Next steps
 
-Phase 2 (high-budget self-play, 12-thread Linux server):
-1. Re-tune `resample_every` and `c` at the target budget (e.g. 2-5 s or
-   5-20k iterations), ISMCTS vs ISMCTS, 200+ games per comparison for
-   tighter intervals; use `--workers 12`.
-2. Add root parallelization (independent trees per process, summed root
-   visits) for per-move strength, or keep one game per core for throughput.
-3. Log every self-play game (action log + root visit distributions) as
-   JSONL; this is the raw material for phase 3 and for training a policy/value
-   net later.
-4. Cheap strength wins to try first: epsilon-greedy rollout policy using
-   `evaluate`, progressive bias from `evaluate` at expansion, MO-ISMCTS
-   (separate trees per player) to reduce strategy fusion.
-5. Keep a fixed benchmark ladder (greedy, tuned-0.25 s, tuned-1 s) to track
-   Elo across versions.
-
-Phase 3 (tactics extraction):
-1. From logged games, find positions where the top root move had a large
-   visit margin and differs from greedy's move; these are "non-obvious"
-   decisions worth explaining.
-2. Cluster those by feature (island majorities, hand size, cards left in the
-   pile, scoring phase, skip/discard/remove choices) and summarize each
-   cluster as a rule of thumb; validate a rule by building a rule-augmented
-   greedy agent and measuring it against plain greedy.
+1. Finish the c check at 2,000 iterations (c=0.7 vs 0.4 is running on the
+   server with the current defaults, logging to
+   `lab/selfplay/p2-2k-c07-vs-c04.jsonl`); add its games to the tactics
+   report.
+2. Validate the rules in `lab/TACTICS.md` by adding each one to the greedy
+   agent and measuring it against plain greedy.
+3. Classify the empty-pile endgame positions (the search's most confident
+   departures from greedy) into rules.
+4. Strength ideas not yet tried: progressive bias from `evaluate` at
+   expansion, MO-ISMCTS (separate trees per player) to reduce strategy
+   fusion, opponent-hand inference in determinizations, root parallelization.
+5. Keep a fixed benchmark ladder (greedy, tuned 0.25 s, tuned 1 s) to track
+   strength across versions.
+6. A policy/value net trained on the logged games is the longer-term path;
+   the Linux server's GPU fits that, while search itself is CPU-bound.
 
 ## Status / checkpoint
 
-Phase 1 complete: branch + merge, `ismcts.py`, `tournament.py`, tests
-(pass), runs above. Nothing committed beyond the merge commit. Next action:
-phase 2 step 1 on the Linux server.
+Phase 1 and phase 2 tuning are committed on `kahuna-lab` (11b2b76 agent and
+harness, f960dd3 game logs, f9d6151 tactics report, 88633b4 MAST, f75d346
+tuned defaults). First tactics write-up: `lab/TACTICS.md`. An old Linux venv
+from the previous project setup remains on the Mac at `/tmp/meeple-linux-venv.IPJV`
+(9.6 GB) pending a decision to delete it. Next action: step 1 above.

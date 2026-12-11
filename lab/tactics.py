@@ -93,6 +93,8 @@ class Report:
         self.scorings = Counter()
         self.island_final = defaultdict(lambda: [0, 0])  # island -> [wins, games] when held
         self.lead_after_r1 = Counter()  # (led r1 control, won) counts
+        # (next scoring, mover's island lead sign) -> {took the last card: count}
+        self.last_card = defaultdict(Counter)
         self.positions = []
 
     def add_game(self, game: dict, positions_per_game: int):
@@ -124,6 +126,10 @@ class Report:
                     turn_discards += 1
                 else:
                     self.turn_end[rnd][kind] += 1
+                    left = len(s.pile) + sum(f is not None for f in s.face_up)
+                    if left == 1 and rnd <= 3:
+                        lead = s._controlled_islands(p) - s._controlled_islands(1 - p)
+                        self.last_card[(rnd, (lead > 0) - (lead < 0))][kind != "skip"] += 1
                     self.cards_per_turn[rnd].append(turn_cards)
                     # Hand size once the turn's draw (if any) lands.
                     self.hand_after_turn[rnd].append(len(s.hands[p]) + (kind != "skip"))
@@ -223,6 +229,23 @@ class Report:
             "Face-down discard turns by number of cards discarded: "
             + (", ".join(f"{k}: {v}" for k, v in sorted(self.discard_turns.items())) or "none")
         )
+        out += ["", "## Scoring timing", ""]
+        out.append(
+            "A scoring fires at the end of the turn whose draw takes the last card "
+            "from the pile and face-up row (scoring 3 starts one final turn each). "
+            "Turns ending with exactly one card left, by the mover's island lead: "
+            "how often the mover took that card."
+        )
+        out.append("")
+        out.append("| Next scoring | Ahead | Tied | Behind |")
+        out.append("|---|---|---|---|")
+        for rnd in (1, 2, 3):
+            cells = []
+            for lead in (1, 0, -1):
+                c = self.last_card[(rnd, lead)]
+                n = c[True] + c[False]
+                cells.append(f"{c[True] / n:.0%} of {n}" if n else "-")
+            out.append(f"| {rnd} | {' | '.join(cells)} |")
         out += ["", "## Island control", ""]
         out.append("| Island | Lines | Held at scoring 1 | 2 | 3 | Holder of it at the end won |")
         out.append("|---|---|---|---|---|---|")
