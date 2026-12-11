@@ -5,6 +5,7 @@ import unittest
 
 from lab import _env  # noqa: F401
 from lab.ismcts import ISMCTSAgent, _player_key
+from lab.llm import SYSTEM_PROMPT, describe_position
 from lab.rules import RULES
 from lab.tactics import Report
 from lab.tournament import play_game
@@ -106,6 +107,14 @@ class ISMCTSTest(unittest.TestCase):
         text = report.markdown(positions=3)
         self.assertIn("- Games: 2;", text)
         self.assertIn("## Turn shape by round", text)
+
+    def test_llm_prompt(self):
+        self.assertIn("## Terminal conditions & scoring", SYSTEM_PROMPT)
+        self.assertNotIn("```mermaid", SYSTEM_PROMPT)
+        s = _advance(3, 30)
+        text = describe_position(s, s.current_player())
+        self.assertIn("Bridge lines:", text)
+        self.assertIn("Opponent's last turn:", text)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
 
 Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
 greedy, plus rules from lab/rules.py), or `ismcts[:key=value,...]` with keys
-from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`.
+from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`, or
+`llm[:model=M,log=PATH]` (lab/llm.py).
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
@@ -22,6 +23,7 @@ import time
 
 from lab import _env  # noqa: F401
 from lab.ismcts import ISMCTSAgent, _player_key
+from lab.llm import LLMAgent
 from lab.rules import RuleAgent
 from meeple.ai.base import Agent
 from meeple.ai.heuristic import HeuristicAgent
@@ -54,6 +56,8 @@ def make_agent(spec: str) -> Agent:
     if name == "rules":
         names, _, base = args.partition("@")
         return RuleAgent(names.split(","), make_agent(base) if base else None)
+    if name == "llm":
+        return LLMAgent(**dict(item.split("=") for item in filter(None, args.split(","))))
     if name == "ismcts":
         kwargs = {}
         for item in filter(None, args.split(",")):

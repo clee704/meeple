@@ -17,6 +17,13 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tournament ismcts ismcts --games 10 --log lab/selfplay/x.jsonl
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
+Play the AI in the browser (meeple's web UI; the agent takes the other seat
+of every match created in the lobby), and pit the LLM player against it:
+
+    uv run --no-project --python 3.14 --with fastapi --with uvicorn \
+      python -m lab.play --agent ismcts:iterations=1000000,seconds=2
+    python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
+
 On the Linux server (stdlib only, so no project environment is built):
 
     offload run --name kahuna-x -- uv run --no-project --python 3.14 \
@@ -167,35 +174,34 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 ## Next steps
 
-1. Higher c keeps leaning better at 2,000 iterations. Check c=1.0 against
-   0.7 at 0.25 s and c=1.4 against 1.0 at 2,000 iterations; raise the `c`
-   default only on a significant win. The c=1.0 games
-   (`lab/selfplay/p2-2k-c10-vs-c07.jsonl`, seed 4) are not yet in the
-   tactics report.
-2. Rules 3, 7, 8 and 9 added to the greedy agent did not make it stronger
-   (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Frequency rules read
-   off self-play have not transferred so far; the endgame study (step 3)
-   looks at single positions instead.
-3. Endgame: rule 10 in `lab/TACTICS.md` records that the last card before
-   scoring 3 buys the game's last turn; forbidding skips there did not help
-   the search at 0.25 s (0.505). Which face-up card to take is still
-   unclassified.
-4. Strength ideas not yet tried: progressive bias from `evaluate` at
+Priority is playing strength. Tactics wait until the player is strong; strong
+play may have no simple rule.
+
+1. c=1.0 vs 0.7 at 2,000 iterations scored 112-88 (0.56, two-sided p = 0.10).
+   400 more games run on the server (seed 41,
+   `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl`). Raise the default if the
+   600-game interval excludes 0.5, then try c=1.4 against the winner.
+2. Time scaling: 1 s against 0.25 s per move (seed 50,
+   `lab/selfplay/scale-1s-vs-025.jsonl`). If more time keeps winning clearly,
+   speed work (a faster engine, one game searched on all cores) buys strength
+   directly. Tune at the longer budget then, since the best settings change
+   with budget (c=0.4 was best at 0.25 s and loses at 2,000 iterations).
+3. Strength ideas not yet tried: progressive bias from `evaluate` at
    expansion, MO-ISMCTS (separate trees per player) to reduce strategy
    fusion, opponent-hand inference in determinizations, root parallelization.
-5. Keep a fixed benchmark ladder (greedy, tuned 0.25 s, tuned 1 s) to track
+4. Keep a fixed benchmark ladder (greedy, tuned 0.25 s, tuned 1 s) to track
    strength across versions.
-6. A policy/value net trained on the logged games is the longer-term path;
+5. A policy/value net trained on the logged games is the longer-term path;
    the Linux server's GPU fits that, while search itself is CPU-bound.
+6. Tactics, after the player is stronger: rules read off self-play
+   frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
+   checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
+   not help the search (0.505). The c=1.0 games are not yet in the tactics
+   report, and the endgame face-up card choice is unclassified.
 
 ## Status / checkpoint
 
 Phase 1 and phase 2 tuning are committed on `kahuna-lab`, with the tactics
 write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
 agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=0.7.
-Next action: step 1 above.
-
-Pending decision: an old Linux venv from the previous project setup is on
-the Mac at `/tmp/meeple-linux-venv.IPJV` (9.6 GB). The lab runs through
-`uv run --no-project` and does not use it. Options: delete it
-(recommended) or keep it.
+Next action: steps 1 and 2 above.
