@@ -135,26 +135,28 @@ on the Mac, all with `re=16, c=0.4`.
 | MAST e=0.5, 10 plies, c=0.7 | same, c=0.4 | 101-98-1 | 0.51 (0.44-0.58) |
 | 2,000 it, MAST e=0.5, 10 plies, c=0.7 (server) | same, c=0.4 | 119-80-1 | 0.60 (0.53-0.66) |
 | 2,000 it, MAST e=0.5, 10 plies, c=1.0 (server) | same, c=0.7 | 112-88-0 | 0.56 (0.49-0.63) |
+| same, 400 more games, seed 41 (server) | same, c=0.7 | 222-178-0 | 0.56 (0.51-0.60) |
+| both c=1.0 rows, 600 games | same, c=0.7 | 334-266-0 | 0.56 (0.52-0.60) |
 
 Findings:
 
 - MAST is the largest single gain so far; its rate (0.2 vs 0.5) does not
   matter.
 - With MAST, 10 rollout plies is the clear optimum at equal time (5 and 20
-  both lose about 1:2 to it). It also wins at equal iterations (last row,
+  both lose about 1:2 to it). It also wins at equal iterations (500 it row,
   0.33 vs 0.45 s/call), so shorter rollouts give better values per iteration
   as well as more iterations.
 - Lower exploration stops helping at 2,000 iterations: c=0.25 loses to 0.4
   about 1:2 (2.4 s/call on the server, 80 min for 200 games with 12 workers).
   Higher exploration helps there: c=0.7 beats 0.4 (0.60), and the two tie at
-  0.25 s. c=1.0 leans better than 0.7 at 2,000 iterations (0.56), short of
-  significance.
+  0.25 s. c=1.0 beats 0.7 at 2,000 iterations: 334-266 over 600 games
+  (0.56, two-sided p = 0.006).
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
 Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
-`rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=0.7`,
-`eval_scale=10`).
+`rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=1.0`,
+`eval_scale=10`). Rows before the 600-game c result used c=0.7 by default.
 
 ### Time scaling
 
@@ -209,10 +211,9 @@ LLM could later explain search moves in plain words for the tactics work.
 Priority is playing strength. Tactics wait until the player is strong; strong
 play may have no simple rule.
 
-1. c=1.0 vs 0.7 at 2,000 iterations scored 112-88 (0.56, two-sided p = 0.10).
-   400 more games run on the server (seed 41,
-   `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl`). Raise the default if the
-   600-game interval excludes 0.5, then try c=1.4 against the winner.
+1. c=1.0 beat 0.7 at 2,000 iterations over 600 games (334-266, p = 0.006;
+   `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl` holds the last 400), so the
+   default is now 1.0. Next, try c=1.4 against 1.0.
 2. Speed: 1 s beats 0.25 s 139-60, so more iterations per second is the
    surest strength gain. Profile `apply_action`, determinization and the
    rollout first, then search one game on all cores (root parallelization).
@@ -235,7 +236,7 @@ play may have no simple rule.
 
 Phase 1 and phase 2 tuning are committed on `kahuna-lab`, with the tactics
 write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
-agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=0.7.
+agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=1.0.
 `lab/play.py` serves the meeple web app for human games against the search
 (2 s per move by default), and `lab/llm.py` adds an LLM player.
-Next action: record the 600-game c result (step 1), then speed (step 2).
+Next action: speed (step 2), and c=1.4 vs 1.0 (step 1).
