@@ -127,6 +127,7 @@ on the Mac, all with `re=16, c=0.4`.
 | 2,000 it, MAST, 20 plies, c=0.25 (server) | same, c=0.4 | 64-135-1 | 0.32 (0.26-0.39) |
 | MAST e=0.5, 10 plies, c=0.7 | same, c=0.4 | 101-98-1 | 0.51 (0.44-0.58) |
 | 2,000 it, MAST e=0.5, 10 plies, c=0.7 (server) | same, c=0.4 | 119-80-1 | 0.60 (0.53-0.66) |
+| 2,000 it, MAST e=0.5, 10 plies, c=1.0 (server) | same, c=0.7 | 112-88-0 | 0.56 (0.49-0.63) |
 
 Findings:
 
@@ -139,12 +140,13 @@ Findings:
 - Lower exploration stops helping at 2,000 iterations: c=0.25 loses to 0.4
   about 1:2 (2.4 s/call on the server, 80 min for 200 games with 12 workers).
   Higher exploration helps there: c=0.7 beats 0.4 (0.60), and the two tie at
-  0.25 s.
+  0.25 s. c=1.0 leans better than 0.7 at 2,000 iterations (0.56), short of
+  significance.
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
 Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
-`rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=0.4`,
+`rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=0.7`,
 `eval_scale=10`).
 
 ## Known weaknesses
@@ -165,9 +167,11 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 ## Next steps
 
-1. Finish the c check: c=1.0 vs 0.7 at 2,000 iterations is running on the
-   server (seed 4, `lab/selfplay/p2-2k-c10-vs-c07.jsonl`). Set the `c`
-   default to 0.7, or 1.0 if it wins.
+1. Higher c keeps leaning better at 2,000 iterations. Check c=1.0 against
+   0.7 at 0.25 s and c=1.4 against 1.0 at 2,000 iterations; raise the `c`
+   default only on a significant win. The c=1.0 games
+   (`lab/selfplay/p2-2k-c10-vs-c07.jsonl`, seed 4) are not yet in the
+   tactics report.
 2. Rules 3, 7, 8 and 9 added to the greedy agent did not make it stronger
    (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Frequency rules read
    off self-play have not transferred so far; the endgame study (step 3)
@@ -186,9 +190,12 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 
 ## Status / checkpoint
 
-Phase 1 and phase 2 tuning are committed on `kahuna-lab` (11b2b76 agent and
-harness, f960dd3 game logs, f9d6151 tactics report, 88633b4 MAST, f75d346
-tuned defaults), with the tactics write-up `lab/TACTICS.md` and its rule
-checks. An old Linux venv
-from the previous project setup remains on the Mac at `/tmp/meeple-linux-venv.IPJV`
-(9.6 GB) pending a decision to delete it. Next action: step 1 above.
+Phase 1 and phase 2 tuning are committed on `kahuna-lab`, with the tactics
+write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
+agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=0.7.
+Next action: step 1 above.
+
+Pending decision: an old Linux venv from the previous project setup is on
+the Mac at `/tmp/meeple-linux-venv.IPJV` (9.6 GB). The lab runs through
+`uv run --no-project` and does not use it. Options: delete it
+(recommended) or keep it.

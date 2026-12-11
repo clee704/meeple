@@ -50,7 +50,7 @@ class ISMCTSAgent(Agent):
         self,
         iterations: int = 1000,
         seconds: float | None = None,
-        c: float = 0.4,
+        c: float = 0.7,
         rollout: str = "trunc",
         rollout_plies: int = 10,
         eval_scale: float = 10.0,
@@ -68,7 +68,8 @@ class ISMCTSAgent(Agent):
         rollout plies pick the legal action with the best average reward so
         far in this search (MAST, per player and action id) with probability
         1 - mast_eps, and a uniform random one otherwise. Defaults are the
-        strongest settings measured at 0.25 s/decision (lab/NOTES.md)."""
+        strongest settings measured (lab/NOTES.md): c=0.7 ties 0.4 at
+        0.25 s/decision and beats it at 2,000 iterations."""
         self.iterations = iterations
         self.seconds = seconds
         self.c = c
