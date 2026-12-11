@@ -1,8 +1,9 @@
 # Kahuna tactics from ISMCTS self-play
 
 Rules of thumb read off the AI's own games. Each comes with the statistic it
-rests on. Rules 3, 7, 8 and 9 were also added to the one-move greedy agent
-and measured; none made it stronger (see "Rule checks").
+rests on. Rules 3, 7, 8 and 9 were also added to the one-move greedy agent,
+and rule 10 to the search, and measured; none made its agent stronger (see
+"Rule checks").
 
 ## Sources
 
@@ -59,12 +60,22 @@ player with more islands scores the difference.
    scoring 3 takes it only 39% of the time (47% in B, 42% in C) and skips
    instead.
    Overall, skips rise from 2% of turn ends in round 1 to 10% in round 3.
+10. **The last card before scoring 3 buys the last turn.** Taking it triggers
+    scoring 3; the opponent then plays one more turn, and the taker plays
+    the game's last turn, which the opponent cannot answer. Takers save cards
+    for it: in A-C they played about 0.5 cards in the taking turn while
+    holding about 3.4, entered the final turns with 3.4-3.7 cards to the
+    opponent's 2.2-2.3, and played about 1 card in the last turn to the
+    opponent's 0.5. Takers won 99% of games when ahead in islands at that
+    moment (336 of 341), 88% when tied (63 of 72) and 19% when behind (36 of
+    187).
 
 ## Rule checks
 
 Each version below was added to the one-move greedy agent and played
-against plain greedy for 2,000 games (`rules:NAME` in `lab.tournament`;
-code in `lab/rules.py`). A score above 0.5 means the rule helps.
+against plain greedy for 2,000 games, except where the row says otherwise
+(`rules:NAME[@BASE]` in `lab.tournament`; code in `lab/rules.py`). A score
+above 0.5 means the rule helps.
 
 | Rule | Version tested | Score (95% CI) | What happened |
 |---|---|---|---|
@@ -73,22 +84,25 @@ code in `lab/rules.py`). A score above 0.5 means the rule helps.
 | 7 | The same, applied only when placing would leave fewer than 2 cards | 0.496 (0.475-0.518) | No measurable effect |
 | 8 | No removals before scoring 1 | 0.517 (0.496-0.539) | Greedy removed before scoring 1 only 15 times in 200 games |
 | 9 | With one card left, take it when ahead; skip when behind before scoring 3 | 0.512 (0.490-0.534) | Greedy already takes when ahead and skips when behind before scorings 1 and 2; the rule changed a move 77 times in 400 games, all behind before scoring 3 |
+| 10 | On top of ISMCTS at 0.25 s (200 games against plain ISMCTS): never skip with one card left before scoring 3 | 0.505 (0.436-0.574) | In A-C the search skipped in 360 of 564 such decisions, and none of its skips won when tied or behind (0 of 302); forbidding the skip changed nothing measurable, so those losses came with the positions |
 
 Rules 3 and 7-9 describe the search's play, but none of them alone makes a
 one-move player stronger, and the blunt version of rule 7 makes it much
-weaker.
+weaker. Forbidding the skip in rule 10's position did not make the search
+stronger either.
 
 ## What the rules do not cover
 
 - The search's most confident departures from the greedy evaluator (22 of
   25 in A's report) come after the pile is empty: which face-up card to take
-  and whether to skip decide the race to the final scoring. These look like
-  exact calculation; no simple rule has been extracted yet.
+  and whether to skip decide the race to the final scoring. Rule 10 covers
+  why the last card matters; which face-up card to take still looks like
+  exact calculation.
 - All statistics come from AI-vs-AI play at 1,000-2,000 iterations per move.
   The AI won 40 of 40 games against the greedy evaluator at 0.25 s per move,
   but its strength against people is unmeasured.
 
 ## Next
 
-- Classify the empty-pile positions (taking a card the opponent needs vs a
-  card for one's own island, skip vs take) to turn the endgame into rules.
+- Classify which face-up card the search takes once the pile is empty (a
+  card the opponent needs, or one for its own island).

@@ -172,8 +172,10 @@ Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
    (`lab/TACTICS.md`, "Rule checks"; `lab/rules.py`). Frequency rules read
    off self-play have not transferred so far; the endgame study (step 3)
    looks at single positions instead.
-3. Classify the empty-pile endgame positions (the search's most confident
-   departures from greedy) into rules.
+3. Endgame: rule 10 in `lab/TACTICS.md` records that the last card before
+   scoring 3 buys the game's last turn; forbidding skips there did not help
+   the search at 0.25 s (0.505). Which face-up card to take is still
+   unclassified.
 4. Strength ideas not yet tried: progressive bias from `evaluate` at
    expansion, MO-ISMCTS (separate trees per player) to reduce strategy
    fusion, opponent-hand inference in determinizations, root parallelization.
