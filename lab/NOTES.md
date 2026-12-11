@@ -164,23 +164,29 @@ steeply with time past 0.25 s, so a faster engine buys strength directly.
 
 ### LLM player
 
-`lab/llm.py` asks Claude Sonnet through the `claude` CLI for each decision. The
-system prompt holds the rules from `RULES.md` (about 1,870 words); each
-decision gets a text position (islands, all bridge lines, hands, face-up row,
-discards, the opponent's last turn) and the numbered legal actions, and the
-reply ends with `MOVE: <number>`.
+`lab/llm.py` asks a Claude model through the `claude` CLI for each decision
+(`llm:model=sonnet`, `opus` or a full model ID). The system prompt holds the
+rules from `RULES.md` (about 1,870 words); each decision gets a text position
+(islands, all bridge lines, hands, face-up row, discards, the opponent's last
+turn) and the numbered legal actions, and the reply ends with
+`MOVE: <number>`. `ismcts 300 it` is about the 0.25 s level, the weakest
+search setting; its games use seed 61, the greedy games seed 60.
 
-| A | B | A W-L-D | Final scores (A-B) |
-|---|---|---|---|
-| Sonnet | greedy (seed 60) | 3-1-0 | 9-0, 9-0, 2-0, 1-2 |
-| Sonnet | ismcts 300 it, about the 0.25 s level (seed 61) | 0-4-0 | 0-3, 0-6, 0-3, 0-3 |
+| A | B | A W-L-D | Final scores (A-B) | s/decision | $/game |
+|---|---|---|---|---|---|
+| Sonnet 5.5 | greedy | 3-1-0 | 9-0, 9-0, 2-0, 1-2 | 8.5 | 0.82 |
+| Sonnet 5.5 | ismcts 300 it | 0-4-0 | 0-3, 0-6, 0-3, 0-3 | 8.9 | 0.90 |
+| Opus 5.5 | ismcts 300 it | 1-3-0 | 0-3, 1-3, 0-6, 4-0 | 14.1 | 2.22 |
+| Fable 5.2 | ismcts 300 it | 1-3-0 | 11-0, 0-4, 1-3, 0-3 | 14.7 | 4.39 |
 
-Over 459 decisions Sonnet gave no illegal or unparseable move. Each decision
-took about 8.7 s and $0.015 at API prices, about $0.85 per game. Its stated
-reasons look one move ahead: it takes the bridge that wins control now and
-does not weigh the opponent's reply. It sits between greedy and the weakest
-search, so it is too weak and slow for the benchmark ladder. It could later
-explain search moves in plain words for the tactics work.
+Costs are the CLI's estimates at API prices; the CLI did not recognize the
+Fable 5.2 ID, so its price is unverified. Over 924 decisions no model gave an
+illegal or unparseable move. Opus and Fable each took a game from the search
+where Sonnet took none, but 4 games cannot separate the three. All of them
+lose most games to the weakest search, so none is strong or cheap enough for
+the benchmark ladder. Sonnet's stated reasons look one move ahead: it takes
+the bridge that wins control now and does not weigh the opponent's reply. An
+LLM could later explain search moves in plain words for the tactics work.
 
 ## Known weaknesses
 
@@ -231,5 +237,5 @@ Phase 1 and phase 2 tuning are committed on `kahuna-lab`, with the tactics
 write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
 agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=0.7.
 `lab/play.py` serves the meeple web app for human games against the search
-(2 s per move by default), and `lab/llm.py` adds a Sonnet player.
+(2 s per move by default), and `lab/llm.py` adds an LLM player.
 Next action: record the 600-game c result (step 1), then speed (step 2).
