@@ -68,8 +68,26 @@ class ISMCTSTest(unittest.TestCase):
 
     def test_full_games_run(self):
         for i, spec in enumerate(["ismcts:iterations=20", "ismcts:iterations=20,rollout=trunc"]):
-            row = play_game((spec, "random", 7, i))
+            row = play_game((spec, "random", 7, i, False))
             self.assertIn(row["result"], {"win", "loss", "draw"})
+
+    def test_game_log_replays(self):
+        row = play_game(("ismcts:iterations=30", "greedy", 3, 1, True))
+        game = row["game"]
+        self.assertTrue(game["decisions"])
+        by_t = {d["t"]: d for d in game["decisions"]}
+        s = KahunaGame().new_initial_state()
+        for t, a in enumerate(game["actions"]):
+            d = by_t.get(t)
+            if d is not None:
+                self.assertEqual(s.current_player(), d["p"])
+                self.assertEqual(s.current_player(), game["a_seat"])
+                visits = {act: v for act, v, _ in d["stats"]}
+                self.assertEqual(visits[a], max(visits.values()))
+            s = s.apply_action(a)
+        self.assertTrue(s.is_terminal())
+        self.assertEqual(list(s.scores), game["scores"])
+        self.assertEqual(s.winner(), game["winner"])
 
 
 if __name__ == "__main__":

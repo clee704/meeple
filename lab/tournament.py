@@ -1,11 +1,14 @@
 """Seeded head-to-head Kahuna matches between two agents, parallel across games.
 
-    python3 lab/tournament.py A B [--games N] [--seed S] [--workers W]
+    python3 -m lab.tournament A B [--games N] [--seed S] [--workers W] [--log PATH]
 
 Agent specs: `random`, `greedy`, or `ismcts[:key=value,...]` with keys from
 ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
-Appends one JSON line per run to lab/results/<date>.jsonl.
+Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
+also writes one JSON line per game to PATH: every action from the initial
+state (chance outcomes included, so the game replays exactly) and, for each
+searched decision, the root's visits and mean reward per legal action.
 """
 
 import argparse
@@ -17,7 +20,7 @@ import random
 import time
 
 from lab import _env  # noqa: F401
-from lab.ismcts import ISMCTSAgent
+from lab.ismcts import ISMCTSAgent, _player_key
 from meeple.ai.base import Agent
 from meeple.ai.heuristic import HeuristicAgent
 from meeple.games.kahuna.engine import KahunaGame
@@ -55,31 +58,50 @@ def make_agent(spec: str) -> Agent:
     raise ValueError(f"unknown agent spec {spec!r}")
 
 
-def play_game(job: tuple[str, str, int, int]) -> dict:
-    """One game; returns A's result, per-agent decision time and counts."""
-    spec_a, spec_b, seed, index = job
+def _root_stats(state, agent: ISMCTSAgent, t: int) -> dict:
+    me = state.current_player()
+    stats = []
+    for a in state.legal_actions():
+        ch = agent.last_root.children.get(_player_key(me, a, me))
+        if ch is not None and ch.visits:
+            stats.append([a, ch.visits, round(ch.reward / ch.visits, 3)])
+    return {"t": t, "p": me, "n": agent.last_iterations, "stats": stats}
+
+
+def play_game(job: tuple[str, str, int, int, bool]) -> dict:
+    """One game; returns A's result, per-agent decision time and counts,
+    and with the log flag set, the replayable game record under "game"."""
+    spec_a, spec_b, seed, index, log = job
     a_seat = index % 2
     agents = {a_seat: make_agent(spec_a), 1 - a_seat: make_agent(spec_b)}
     chance_rng = random.Random(f"{seed}:{index}:chance")
     rngs = {p: random.Random(f"{seed}:{index}:p{p}") for p in (0, 1)}
     times = {0: 0.0, 1: 0.0}
     calls = {0: 0, 1: 0}
+    actions: list[int] = []
+    decisions: list[dict] = []
     s = KahunaGame().new_initial_state()
     while not s.is_terminal():
         p = s.current_player()
         if p < 0:
             outcomes, probs = zip(*s.chance_outcomes(), strict=True)
-            s = s.apply_action(chance_rng.choices(outcomes, probs)[0])
-            continue
-        t = time.perf_counter()
-        action = agents[p].select_action(s, rngs[p])
-        times[p] += time.perf_counter() - t
-        calls[p] += 1
+            action = chance_rng.choices(outcomes, probs)[0]
+        else:
+            agent = agents[p]
+            if isinstance(agent, ISMCTSAgent):
+                agent.last_root = None
+            t = time.perf_counter()
+            action = agent.select_action(s, rngs[p])
+            times[p] += time.perf_counter() - t
+            calls[p] += 1
+            if log and getattr(agent, "last_root", None) is not None:
+                decisions.append(_root_stats(s, agent, len(actions)))
+        actions.append(action)
         s = s.apply_action(action)
     w = s.winner()
     result = "draw" if w is None else ("win" if w == a_seat else "loss")
     b_seat = 1 - a_seat
-    return {
+    row = {
         "result": result,
         "a_seat": a_seat,
         "scores": list(s.scores),
@@ -88,6 +110,19 @@ def play_game(job: tuple[str, str, int, int]) -> dict:
         "b_time": times[b_seat],
         "b_calls": calls[b_seat],
     }
+    if log:
+        row["game"] = {
+            "a": spec_a,
+            "b": spec_b,
+            "seed": seed,
+            "index": index,
+            "a_seat": a_seat,
+            "winner": w,
+            "scores": list(s.scores),
+            "actions": actions,
+            "decisions": decisions,
+        }
+    return row
 
 
 def wilson(successes: float, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -100,11 +135,27 @@ def wilson(successes: float, n: int, z: float = 1.96) -> tuple[float, float]:
     return (centre - half, centre + half)
 
 
-def run(spec_a: str, spec_b: str, games: int, seed: int, workers: int) -> dict:
-    jobs = [(spec_a, spec_b, seed, i) for i in range(games)]
+def run(
+    spec_a: str, spec_b: str, games: int, seed: int, workers: int, log_path: str | None = None
+) -> dict:
+    jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
     start = time.time()
-    with mp.Pool(workers) as pool:
-        rows = pool.map(play_game, jobs, chunksize=1)
+    rows = []
+    log = None
+    if log_path:
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+        log = open(log_path, "a")  # noqa: SIM115  (closed below; written as games finish)
+    try:
+        with mp.Pool(workers) as pool:
+            for row in pool.imap_unordered(play_game, jobs, chunksize=1):
+                game = row.pop("game", None)
+                if log and game:
+                    log.write(json.dumps(game) + "\n")
+                    log.flush()
+                rows.append(row)
+    finally:
+        if log:
+            log.close()
     wall = time.time() - start
     wins = sum(r["result"] == "win" for r in rows)
     losses = sum(r["result"] == "loss" for r in rows)
@@ -142,10 +193,13 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--tag", default="")
+    ap.add_argument("--log", default=None, help="append per-game records to this JSONL file")
     args = ap.parse_args()
-    out = run(args.a, args.b, args.games, args.seed, args.workers)
+    out = run(args.a, args.b, args.games, args.seed, args.workers, args.log)
     if args.tag:
         out["tag"] = args.tag
+    if args.log:
+        out["log"] = args.log
     os.makedirs(RESULTS, exist_ok=True)
     with open(os.path.join(RESULTS, time.strftime("%Y-%m-%d") + ".jsonl"), "a") as f:
         f.write(json.dumps(out) + "\n")

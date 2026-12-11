@@ -20,3 +20,6 @@ runs/
 .DS_Store
 .idea/
 .vscode/
+
+# lab self-play game logs (reproducible from seeds; large)
+lab/selfplay/
