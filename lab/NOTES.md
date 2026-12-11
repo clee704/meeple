@@ -156,7 +156,57 @@ Findings:
 
 Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
 `rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=1.0`,
-`eval_scale=10`). Rows before the 600-game c result used c=0.7 by default.
+`eval_scale=10`, and `leaf="fit"` since phase 3). Rows before the 600-game
+c result used c=0.7 by default.
+
+### Phase 3: fitted leaf value
+
+`lab/value_fit.py` replays the logged self-play games (1,423 games, 166,037
+positions with no chance event pending) and fits a logistic model of player
+0's win probability on 48 player-0-minus-player-1 features: score, island
+control and threats (total, per island, and by scoring stage and pile size),
+bridges, hand size and the side to move (`lab/value.py`). On a quarter of
+the games held out by game, its log-loss is 0.410; the current leaf
+tanh(evaluate / 10), read as a probability, scores 0.515, and evaluate at its
+best scale (about 17) 0.477. `leaf=fit` uses the fitted p at truncated
+rollout leaves as 2p - 1. A card in hand is worth about 0.55 log-odds, about
+two thirds of a point of score (0.87); `evaluate` gives it a hundredth of a
+point.
+
+Local screening rows: 500 iterations, Mac, 6 workers.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| leaf=fit | leaf=heuristic | 45-15-0 | 0.75 (0.63-0.84) |
+| leaf=fit, 0 plies | leaf=fit, 10 plies | 3-117-0 | 0.03 (0.01-0.07) |
+| leaf=fit, 4 plies | leaf=fit, 10 plies | 46-74-0 | 0.38 (0.30-0.47) |
+| leaf=fit, 20 plies | leaf=fit, 10 plies | 42-78-0 | 0.35 (0.27-0.44) |
+| leaf=fit, c=0.7 | leaf=fit, c=1.0 | 67-53-0 | 0.56 (0.47-0.64) |
+| leaf=fit, c=1.4 | leaf=fit, c=1.0 | 60-60-0 | 0.50 (0.41-0.59) |
+
+Server rows: 2,000 iterations, 12 workers, both stopped early once the
+answer was clear and the Rust search made the server's time better spent.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| leaf=fit | leaf=heuristic | 129-51-0 | 0.72 (0.65-0.78) |
+| c=1.4, leaf=heuristic | c=1.0, leaf=heuristic | 61-63-0 | 0.49 (0.41-0.58) |
+
+`leaf="fit"` is now the default. c stays at 1.0: 1.4 ties it both with the
+fitted leaf locally and with the heuristic leaf on the server. Logs:
+`lab/selfplay/p2-2k-fit-vs-heur.jsonl`, `lab/selfplay/p2-2k-c14-vs-c10.jsonl`.
+
+### Rust search
+
+`lab/kahuna_rs/` ports the engine, the determinizer, both leaf evaluators
+and the single-tree search to Rust as a Python extension; `rs:` in
+`lab/tournament.py` plays it (`lab/rs_agent.py`). Build, run and check
+commands are in `lab/kahuna_rs/README.md`. It agrees with the Python engine
+on all 276,071 states of 1,517 logged games, its sampled worlds are
+consistent with the viewer's observations, and it plays the Python search
+to a tie at equal iterations (100-100 at 500). It runs about 95 times
+faster: about 600,000 iterations/s at 1,000-2,000 iterations and 490,000/s
+at 100,000 on the Mac mini, against about 6,300/s for Python.
 
 ### Time scaling
 
@@ -197,9 +247,11 @@ LLM could later explain search moves in plain words for the tactics work.
 ## Known weaknesses
 
 - Python speed: about 5k iterations/s per core on the Mac mini since the
-  engine copy fix (2.5k before); time-budget rows above predate it.
-- Truncated-rollout value depends on the hand-tuned `evaluate`; pure eval is
-  poor, so leaf values are noisy.
+  engine copy fix (2.5k before); time-budget rows above predate it. The Rust
+  search runs about 95 times faster.
+- The fitted leaf is linear in hand-made features and was fit on games of
+  2,000-iteration Python play; pure leaf evaluation still loses badly to
+  10-ply rollouts.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
   moves are chosen with the root player's knowledge of the determinization
   (strategy fusion / non-locality), so it can over-predict opponent plays.
@@ -208,8 +260,9 @@ LLM could later explain search moves in plain words for the tactics work.
 - Rollout policy is uniform random, including dumb skips/discards.
 - Per-call times above are with 10 games in parallel on 10 cores, so they
   understate single-game speed.
-- No root parallelization yet (optional item not done; tournament-level
-  parallelism was the better use of cores for measurement).
+- Root parallelization exists only in the Python agent and is untested at
+  equal compute; tournament-level parallelism is the better use of cores for
+  measurement.
 
 ## Next steps
 
@@ -218,15 +271,19 @@ play may have no simple rule.
 
 1. c=1.0 beat 0.7 at 2,000 iterations over 600 games (334-266, p = 0.006;
    `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl` holds the last 400), so the
-   default is now 1.0. Next, try c=1.4 against 1.0.
+   default is now 1.0. c=1.4 ties 1.0 (phase 3). Retune c and the rollout
+   length at the Rust budgets, since the best settings change with budget.
 2. Speed: 1 s beats 0.25 s 139-60, so more iterations per second is the
    surest strength gain. Done: `dataclasses.replace` was half of search
    time; a direct field copy in the engine (`_replace`) plus faster bridge
    counting makes the search 2.2x faster (2,500 to 5,400 iterations/s at
    1,000 iterations on the Mac mini, 30 positions, 3 alternating runs each)
    with the same moves at every position. The rest of the profile is spread
-   over legal-action generation, state copies and determinization. Next,
-   search one game on all cores (root parallelization). Tune at the longer
+   over legal-action generation, state copies and determinization. Root
+   parallelization (`trees`, `parallel`) is in the Python agent but its
+   equal-compute test was stopped unfinished. The Rust port (above) is the
+   larger gain, about 95 times; next, measure how strength scales from
+   2,000 to 200,000 iterations with it. Tune at the longer
    budget afterwards, since the best settings change with budget (c=0.4 was
    best at 0.25 s and loses at 2,000 iterations).
 3. Strength ideas not yet tried: progressive bias from `evaluate` at
@@ -249,4 +306,7 @@ write-up `lab/TACTICS.md` (ten rules and their checks) and rule-following
 agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=1.0.
 `lab/play.py` serves the meeple web app for human games against the search
 (2 s per move by default), and `lab/llm.py` adds an LLM player.
-Next action: speed (step 2), and c=1.4 vs 1.0 (step 1).
+Phase 3 added the fitted leaf (`lab/value.py`, now the default) and the
+Rust search (`lab/kahuna_rs/`, `rs:` agents).
+Next action: Rust scaling runs (step 2), then refit the leaf on stronger
+games and retune c and rollout length at the larger budget (step 1).

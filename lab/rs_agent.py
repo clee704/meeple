@@ -42,7 +42,7 @@ class RSAgent(Agent):
         margin_weight: float = 0.0,
         resample_every: int = 16,
         mast_eps: float = 0.5,
-        leaf: str = "heuristic",
+        leaf: str = "fit",
     ):
         # Weights are read here so a refit needs no rebuild.
         weights = json.loads(_WEIGHTS.read_text())

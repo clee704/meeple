@@ -75,7 +75,7 @@ class ISMCTSAgent(Agent):
         margin_weight: float = 0.0,
         resample_every: int = 16,
         mast_eps: float = 0.5,
-        leaf: str = "heuristic",
+        leaf: str = "fit",
         trees: int = 1,
         parallel: int = 0,
     ):
@@ -92,7 +92,8 @@ class ISMCTSAgent(Agent):
         replaces the truncated rollout's evaluate with lab/value.py's
         fitted win probability p, as 2p - 1. Defaults are the
         strongest settings measured (lab/NOTES.md): at 2,000 iterations
-        c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4.
+        c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4, and
+        leaf "fit" beats "heuristic" (0.72 over 180 games).
 
         `trees` > 1 runs that many independent searches, each with the full
         budget, and picks by their summed root visits (root
