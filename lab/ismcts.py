@@ -16,7 +16,7 @@ import time
 from lab import _env  # noqa: F401  (sys.path + torch stub)
 from meeple.ai.base import Agent
 from meeple.framework.game import CHANCE
-from meeple.games.kahuna.engine import ISLANDS, KahunaState, _LogNode
+from meeple.games.kahuna.engine import ISLANDS, NUM_ACTIONS, KahunaState, _LogNode
 from meeple.games.kahuna.heuristic import evaluate
 
 
@@ -56,6 +56,7 @@ class ISMCTSAgent(Agent):
         eval_scale: float = 10.0,
         margin_weight: float = 0.0,
         resample_every: int = 16,
+        mast_eps: float = 0.0,
     ):
         """`iterations` (and optionally `seconds`, whichever ends first)
         bound each decision. `rollout` is "random" (to terminal) or "trunc"
@@ -63,7 +64,10 @@ class ISMCTSAgent(Agent):
         tanh(evaluate / eval_scale)). `margin_weight` adds a small
         score-difference tiebreak to terminal rewards. `resample_every` > 1
         reuses each determinization for that many iterations (determinizing
-        costs about as much as a full random rollout). Defaults are the
+        costs about as much as a full random rollout). `mast_eps` > 0 makes
+        rollout plies pick the legal action with the best average reward so
+        far in this search (MAST, per player and action id) with probability
+        1 - mast_eps, and a uniform random one otherwise. Defaults are the
         strongest settings measured at 0.25 s/decision (lab/NOTES.md)."""
         self.iterations = iterations
         self.seconds = seconds
@@ -73,6 +77,8 @@ class ISMCTSAgent(Agent):
         self.eval_scale = eval_scale
         self.margin_weight = margin_weight
         self.resample_every = resample_every
+        self.mast_eps = mast_eps
+        self._mast: dict[int, list[float]] = {}
         self.last_root: Node | None = None
         self.last_iterations = 0
 
@@ -85,13 +91,33 @@ class ISMCTSAgent(Agent):
             r0 += self.margin_weight * math.tanh((s.scores[0] - s.scores[1]) / 3.0)
         return (r0, -r0)
 
-    def _rollout(self, s: KahunaState, rng: random.Random) -> tuple[float, float]:
+    def _pick(self, s: KahunaState, rng: random.Random, played: list[int]) -> int:
+        legal = s._legal_actions
+        if self.mast_eps <= 0.0 or rng.random() < self.mast_eps:
+            a = rng.choice(legal)
+        else:
+            base = s.to_move * NUM_ACTIONS
+            best, best_v = [], -math.inf
+            for b in legal:
+                stat = self._mast.get(base + b)
+                v = stat[0] / stat[1] if stat else 1.0  # untried: optimistic
+                if v > best_v:
+                    best, best_v = [b], v
+                elif v == best_v:
+                    best.append(b)
+            a = rng.choice(best)
+        played.append(s.to_move * NUM_ACTIONS + a)
+        return a
+
+    def _rollout(
+        self, s: KahunaState, rng: random.Random, played: list[int]
+    ) -> tuple[float, float]:
         if self.rollout == "random":
             while not s.is_terminal():
                 if s.pending:
                     s = _sample_chance(s, rng)
                 else:
-                    s = s.apply_action(rng.choice(s._legal_actions))
+                    s = s.apply_action(self._pick(s, rng, played))
             return self._terminal_reward(s)
         start_scoring = s.scoring_count
         plies = 0
@@ -101,7 +127,7 @@ class ISMCTSAgent(Agent):
                 continue
             if plies >= self.rollout_plies or s.scoring_count != start_scoring:
                 break
-            s = s.apply_action(rng.choice(s._legal_actions))
+            s = s.apply_action(self._pick(s, rng, played))
             plies += 1
         if s.is_terminal():
             return self._terminal_reward(s)
@@ -113,6 +139,7 @@ class ISMCTSAgent(Agent):
     def _iterate(self, s: KahunaState, root: Node, me: int, rng: random.Random):
         node = root
         path: list[Node] = []
+        played: list[int] = []  # MAST keys (player * NUM_ACTIONS + action)
         expanded = False
         while not s.is_terminal() and not expanded:
             if s.pending:
@@ -150,18 +177,27 @@ class ISMCTSAgent(Agent):
                     if u > best:
                         best, key = u, k
                 child = node.children[key]
-            s = s.apply_action(rng.choice(by_key[key]))
+            action = rng.choice(by_key[key])
+            played.append(mover * NUM_ACTIONS + action)
+            s = s.apply_action(action)
             path.append(child)
             node = child
-        reward = self._terminal_reward(s) if s.is_terminal() else self._rollout(s, rng)
+        terminal = s.is_terminal()
+        reward = self._terminal_reward(s) if terminal else self._rollout(s, rng, played)
         for n in path:
             n.visits += 1
             if n.mover != CHANCE:
                 n.reward += reward[n.mover]
+        if self.mast_eps > 0.0:
+            for k in played:
+                stat = self._mast.setdefault(k, [0.0, 0])
+                stat[0] += reward[k // NUM_ACTIONS]
+                stat[1] += 1
 
     def search(self, state: KahunaState, rng: random.Random) -> Node:
         me = state.current_player()
         root = Node(CHANCE)
+        self._mast = {}
         deadline = None if self.seconds is None else time.perf_counter() + self.seconds
         i = 0
         world = state
