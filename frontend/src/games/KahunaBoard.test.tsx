@@ -134,7 +134,8 @@ describe('KahunaBoard', () => {
     const reportPresenting = vi.fn()
     const { rerender } = render(board(beforeScoring, [], { reportPresenting }))
     rerender(board(scored, [scoringTake], { reportPresenting, yourTurn: true }))
-    act(() => vi.advanceTimersByTime(2100)) // the draw, then half a second of the score
+    act(() => vi.advanceTimersByTime(1600)) // the draw
+    act(() => vi.advanceTimersByTime(500)) // half a second of the score
 
     // You skip from another tab, which ends the replay; the opponent replies.
     const skip: HistoryEntry = { actor: ME, meta: { kind: 'skip' } }
