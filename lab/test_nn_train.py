@@ -132,8 +132,8 @@ class CheckRustTest(unittest.TestCase):
             self.assertEqual(f.read(), g.read())
 
     def test_publish_gives_the_net_a_plain_write_mode(self):
-        # Under a umask that leaves group and others readable, a plain write
-        # differs from the owner-only file a mkstemp staging would publish.
+        # Under this umask a plain write differs from an owner-only file such
+        # as one from mkstemp.
         self.addCleanup(os.umask, os.umask(0o022))
         model, sizes = self.model(8)
         out = os.path.join(self.dir, "net.bin")

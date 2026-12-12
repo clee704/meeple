@@ -22,9 +22,8 @@ import json
 import math
 import os
 import random
-import shutil
 import struct
-import tempfile
+import uuid
 import zlib
 
 import kahuna_rs
@@ -168,23 +167,22 @@ def check_rust(model, path, globs, count=40) -> float:
 
 def publish(model, sizes, out, globs) -> float:
     """Write the net to `out` only once Rust loads and agrees with it; return
-    the worst logit difference. Stages in a directory of its own beside `out`,
-    so concurrent runs never publish each other's unchecked weights, and the
-    net gets the mode and ACL a plain write there would give it."""
+    the worst logit difference. Stages with a plain write to a randomly named
+    file beside `out`, so concurrent runs never publish each other's unchecked
+    weights, and the net gets the mode and ACL of any file written there."""
     # A non-finite weight can leave every checked logit finite.
     if not all(torch.isfinite(t).all() for t in model.state_dict().values()):
         raise ValueError("non-finite weights")
-    name = os.path.basename(out)
-    staging = tempfile.mkdtemp(prefix=name + ".", dir=os.path.dirname(out) or ".")
+    staged = f"{out}.{uuid.uuid4().hex}.tmp"
     try:
-        staged = os.path.join(staging, name)
         save_nn(staged, model, sizes)
         worst = check_rust(model, staged, globs)
         if worst > PARITY:
             raise ValueError(f"Rust vs torch max |logit diff| {worst:.2e} > {PARITY}")
         os.replace(staged, out)
     finally:
-        shutil.rmtree(staging)
+        if os.path.exists(staged):
+            os.remove(staged)
     return worst
 
 
