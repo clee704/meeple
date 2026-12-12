@@ -329,6 +329,9 @@ on the Mac, the rest on the server:
 | 20k, c=2, net 128 | 20k, c=2 | 124-76-0 | 0.62 (0.55-0.68) | 0.110, 0.058 |
 | 20k, c=2, net 128 (seed 121) | 20k, c=2 | 122-78-0 | 0.61 (0.54-0.68) | 0.109, 0.058 |
 | 200k, c=4, net 128 | 20k, c=2, net 128 | 109-90-1 | 0.55 (0.48-0.62) | 1.21, 0.11 |
+| 20k, c=3, net 128 | 20k, c=2, net 128 | 103-95-2 | 0.52 (0.45-0.59) | 0.114, 0.113 |
+| 20k, c=1.5, net 128 | 20k, c=2, net 128 | 100-99-1 | 0.50 (0.43-0.57) | n/a |
+| 20k, c=2, net 256 | 20k, c=2, net 128 | 105-95-0 | 0.53 (0.46-0.59) | 0.174, 0.114 |
 
 - The 128x128 net beats the linear leaf at equal iterations, 246-154 over
   400 games (0.615). It doubles the time per decision, but more time does
@@ -341,6 +344,9 @@ on the Mac, the rest on the server:
 - The 64x64 and 128x128 nets differ by 0.001 in log-loss but play
   differently, so validation log-loss is a weak guide to strength; test in
   games.
+- c between 1.5 and 3 makes no difference with the net; c=2 stays.
+- A 256x256 net (0.423 log-loss, best at epoch 2; `leaf-v1-256.bin`) is no
+  better than 128x128 in games and costs 1.5 times as much per decision.
 
 ### Time scaling
 
@@ -412,12 +418,11 @@ play may have no simple rule.
    iterations, c=2 against `leaf=nn` v1:
    - Generate self-play with the net agent and retrain on it (repeat while
      it gains); the current data comes from linear-leaf play.
-   - Train on search values (the root's win rate) as well as final results,
-     which are noisy; log the root value per decision to do so.
-   - Try a wider net (256x256); 128 beat 64 in games though not in
-     log-loss. Speed up the forward pass (SIMD, f16) if inference cost
-     starts to limit it.
-   - Retune c with the net, and recheck 200,000 against 20,000.
+   - Train on search values (the chosen action's win rate, logged as
+     `values` since commit 1ce090b; `nn_train --target search|mix`) as well
+     as final results, which are noisy.
+   - Speed up the forward pass (SIMD, f16) if inference cost starts to
+     limit it; a 256x256 net and other values of c did not help.
 2. Contextual MAST: key face-up draws by the card's island instead of the
    slot, then try a key that adds the previous move (an n-gram).
 3. Hidden information: seeing the opponent's hand is worth about 0.63
