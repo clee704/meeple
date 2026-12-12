@@ -98,9 +98,11 @@ On the Mac (Apple silicon, shared with other jobs):
   logit (floats within 1e-9).
 - Determinizer: 300 positions, both viewers: every Rust-sampled world
   replays in the Python engine with the viewer's information-state key
-  unchanged. On 6 positions where the opponent's hand is uncertain, the
+  unchanged. Both samplers draw from the exact posterior (forward filtering
+  once per search root, backward sampling per world). Rerun on 2026-12-12
+  after the port: on 6 positions where the opponent's hand is uncertain, the
   mean count per island over 2,000 worlds from each sampler differs by at
-  most 2.68 standard errors (72 comparisons).
+  most 2.42 standard errors (72 comparisons).
 - Strength: `rs:iterations=500` scored 0.500 against
   `ismcts:iterations=500` over 200 games (100-100, 95% CI 0.431-0.569).
 - Speed, one search at a time on the same 20 positions, runs alternated:

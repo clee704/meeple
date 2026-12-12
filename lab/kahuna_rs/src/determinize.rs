@@ -1,10 +1,32 @@
-//! Port of `meeple/games/kahuna/determinize.py`: sample a world consistent
-//! with everything `viewer` observed. `compile` flattens the log into the
-//! viewer's card flow, `Search::run` is the randomized depth-first search
-//! over the opponent's hidden draws and face-down discards with the
-//! per-epoch balance ledger, and `apply` replays the log through the engine
-//! with every hidden identity forced, so the engine's legality checks
-//! backstop the construction.
+//! Port of `meeple/games/kahuna/determinize.py`: sample a world from the
+//! exact posterior over those consistent with everything `viewer` observed.
+//!
+//! The generative model: every chance draw takes a uniformly random card
+//! from the pile, every opponent face-down discard a uniformly random card
+//! from the opponent's hand, and every other opponent action is taken as
+//! given, so an open play only requires its cards to be in hand. A world's
+//! weight is the product, over every draw (seen or hidden), of the pile's
+//! count of the drawn island, times the product, over hidden discards, of
+//! the hand's count of the discarded island.
+//!
+//! The viewer always knows the multiset U of cards outside its visible zones
+//! (pile + opponent hand + opponent face-down discards since the last
+//! reshuffle), so the hidden state is (opponent hand H, those discards X),
+//! with pile = U - H - X; `Key` packs it into one integer.
+//!
+//! 1. `compile` flattens the log into the viewer's card flow and filters
+//!    forward once (`Flow::new`): it keeps every reachable state's prefix
+//!    weight, normalized after each weighted op, and the table before each
+//!    decision op. Callers compile once per search root.
+//! 2. `Flow::sample` samples backward: a final state in proportion to its
+//!    weight, then op by op the predecessor in proportion to its forward
+//!    weight times the transition weight, which reads off each hidden
+//!    identity.
+//! 3. `apply` replays the log through the engine with every hidden identity
+//!    forced, so the engine's legality checks backstop the construction.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::engine::{
     Entry, State, BRIDGES, DISCARD_BASE, DRAW_BLIND, FACEUP_BASE, NUM_ISLANDS, PLACE_B_BASE,
@@ -12,37 +34,73 @@ use crate::engine::{
 };
 use crate::rng::Rng;
 
-const MAX_ATTEMPTS: usize = 20;
-const SEARCH_BUDGET: i64 = 20_000;
-/// The budget of one last search after `MAX_ATTEMPTS` failures, so that a
-/// rare hard position costs time rather than the game.
-const FALLBACK_BUDGET: i64 = 10_000_000;
-
 type Counts = [i32; NUM_ISLANDS];
 
 #[derive(Clone, Copy)]
 enum Op {
     /// Observed deal or draw: pile -> a visible zone.
     DrawSeen(u8),
-    /// Decision: pile -> opponent hand, in this epoch.
-    DrawHidden(usize),
+    /// Decision: pile -> opponent hand.
+    DrawHidden,
     /// Witnessed face-up take -> opponent hand.
     Gain(u8),
     /// Opponent's open play: hand -> discards.
     Spend([u8; 2], u8),
     /// Viewer's open play or face-down discard -> discards.
     Shed([u8; 2], u8),
-    /// Decision: opponent hand -> hidden discards (log index, epoch).
-    DiscardHidden(usize, usize),
-    /// Discards become the new pile (the pile must be empty).
+    /// Decision: opponent hand -> hidden discards (the log entry's index).
+    DiscardHidden(usize),
+    /// All discards become the new pile (the pile is empty here).
     Reshuffle,
 }
 
+/// A hidden state (H, X): two bits per island, H in the low `X_SHIFT` bits
+/// and X above. A real deck holds two copies of each island.
+type Key = u64;
+const X_SHIFT: usize = 2 * NUM_ISLANDS;
+const HAND_MASK: Key = (1 << X_SHIFT) - 1;
+
+fn count(key: Key, zone: usize, island: usize) -> i32 {
+    ((key >> (zone + 2 * island)) & 3) as i32
+}
+
+fn unit(zone: usize, island: usize) -> Key {
+    1 << (zone + 2 * island)
+}
+
+/// Multiplicative hashing; std's default hasher is seeded per process, and
+/// a fixed iteration order keeps a seed's samples reproducible.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only u64 keys are hashed")
+    }
+    fn write_u64(&mut self, x: u64) {
+        let p = x as u128 * 0x9E37_79B9_7F4A_7C15;
+        self.0 = p as u64 ^ (p >> 64) as u64;
+    }
+}
+
+type Table = HashMap<Key, f64, BuildHasherDefault<KeyHasher>>;
+
+fn add(table: &mut Table, key: Key, weight: f64) {
+    *table.entry(key).or_insert(0.0) += weight;
+}
+
+/// The viewer's card flow, filtered forward.
 pub struct Flow {
     ops: Vec<Op>,
-    num_epochs: usize,
-    observed: Vec<Counts>,
-    known_pile: Vec<Counts>,
+    /// U before each op.
+    unknown: Vec<Counts>,
+    /// The forward table before each decision op, in op order.
+    before: Vec<Table>,
+    /// The final states and weights, sorted by key.
+    finals: Vec<(Key, f64)>,
 }
 
 fn spent_cards(action: u8) -> ([u8; 2], u8) {
@@ -62,22 +120,18 @@ fn spent_cards(action: u8) -> ([u8; 2], u8) {
     }
 }
 
+/// The viewer's card flow of the log, filtered forward; it depends only on
+/// (log, viewer), so callers compile once and resample many times.
 pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
     let mut face_up = [-1i8; 3];
     let mut ops = Vec::with_capacity(entries.len());
-    let mut epoch = 0usize;
     let mut previous_was_reshuffle = false;
-    let mut observed = vec![[0; NUM_ISLANDS]];
-    let mut known_pile = vec![[2; NUM_ISLANDS]];
 
     for (index, entry) in entries.iter().enumerate() {
         if entry.actor < 0 {
             let card = entry.action;
             if entry.reshuffle {
                 if !previous_was_reshuffle {
-                    epoch += 1;
-                    observed.push([0; NUM_ISLANDS]);
-                    known_pile.push([0; NUM_ISLANDS]);
                     ops.push(Op::Reshuffle);
                 }
                 previous_was_reshuffle = true;
@@ -85,13 +139,12 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
                 previous_was_reshuffle = false;
             }
             if !entry.reshuffle && entry.dest as usize == 1 - viewer {
-                ops.push(Op::DrawHidden(epoch));
+                ops.push(Op::DrawHidden);
             } else {
                 if entry.dest >= 2 {
                     face_up[(entry.dest - 2) as usize] = card as i8;
                 }
                 ops.push(Op::DrawSeen(card));
-                observed[epoch][card as usize] += 1;
             }
             continue;
         }
@@ -110,7 +163,7 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
             if mine {
                 ops.push(Op::Shed([(action - DISCARD_BASE) as u8, 0], 1));
             } else {
-                ops.push(Op::DiscardHidden(index, epoch));
+                ops.push(Op::DiscardHidden(index));
             }
         } else {
             let (cards, n) = spent_cards(entry.action);
@@ -121,355 +174,210 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
             });
         }
     }
-
-    // Open plays and the viewer's face-down discards return into the next
-    // epoch's pile.
-    let mut epoch = 0usize;
-    for op in &ops {
-        match *op {
-            Op::Reshuffle => epoch += 1,
-            Op::Spend(cards, n) | Op::Shed(cards, n) if epoch + 1 < known_pile.len() => {
-                for &card in &cards[..n as usize] {
-                    known_pile[epoch + 1][card as usize] += 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    Flow {
-        ops,
-        num_epochs: epoch + 1,
-        observed,
-        known_pile,
-    }
-}
-
-enum Undo {
-    Pile(u8, i32),
-    Hand(u8, i32),
-    Discards(u8, i32),
-    Reshuffle(Counts, Counts),
-}
-
-struct Search<'a> {
-    flow: &'a Flow,
-    rng: &'a mut Rng,
-    pile: Counts,
-    hand: Counts,
-    discards: Counts,
-    lhs: Vec<Counts>,
-    rhs: Vec<Counts>,
-    pending_draws: Vec<i32>,
-    pending_returns: Vec<i32>,
-    draw_choices: Vec<u8>,
-    discard_choices: Vec<(usize, u8)>,
-    budget: i64,
-    undo: Vec<Undo>,
-}
-
-impl Search<'_> {
-    fn balanced(&self, epoch: usize) -> bool {
-        for island in 0..NUM_ISLANDS {
-            let drawn = self.lhs[epoch][island];
-            let in_pile = self.rhs[epoch][island];
-            if drawn > in_pile + self.pending_returns[epoch] {
-                return false;
-            }
-            if epoch < self.flow.num_epochs - 1 && in_pile > drawn + self.pending_draws[epoch] {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Distinct islands in a copies-weighted random order.
-    fn candidates(&mut self, zone: &Counts) -> ([u8; 24], usize) {
-        let mut instances = [0u8; 24];
-        let mut n = 0;
-        for (island, &count) in zone.iter().enumerate() {
-            for _ in 0..count {
-                instances[n] = island as u8;
-                n += 1;
-            }
-        }
-        for i in (1..n).rev() {
-            let j = self.rng.below(i + 1);
-            instances.swap(i, j);
-        }
-        let mut out = [0u8; 24];
-        let mut seen = [false; NUM_ISLANDS];
-        let mut m = 0;
-        for &island in &instances[..n] {
-            if !seen[island as usize] {
-                seen[island as usize] = true;
-                out[m] = island;
-                m += 1;
-            }
-        }
-        (out, m)
-    }
-
-    /// The islands (as a bit mask) whose move into (`draw`, a hidden draw)
-    /// or out of (a hidden discard) the opponent's hand
-    /// keeps the opponent's later open plays coverable. Before each play
-    /// from `from` on, let an island's shortfall be the copies the plays so
-    /// far need beyond the hand and the witnessed gains. The shortfalls
-    /// together must not outnumber the hidden draws in between, and until
-    /// the next reshuffle each must fit in that island's pile minus the
-    /// copies seen drawn meanwhile. Later hidden discards (which only
-    /// deepen shortfalls) and later epochs' piles are left out, so this
-    /// never rejects a feasible choice. Without it, a draw or discard that
-    /// starves a later play is found out only at that play, and the search
-    /// can spend its whole budget below the mistake.
-    fn covers_spends(&self, from: usize, draw: bool) -> u16 {
-        let mut allowed = (1u16 << NUM_ISLANDS) - 1;
-        // net[i]: plays minus gains of island i since `from`; peak[i]: its
-        // running maximum, so the shortfall is max(0, peak[i] - hand[i]);
-        // missing: the sum of the shortfalls.
-        let mut net = [0i32; NUM_ISLANDS];
-        let mut peak = [0i32; NUM_ISLANDS];
-        let mut seen = [0i32; NUM_ISLANDS];
-        let mut same_epoch = true;
-        let mut missing = 0;
-        let mut draws = 0;
-        for op in &self.flow.ops[from..] {
-            match *op {
-                Op::DrawHidden(_) => draws += 1,
-                Op::DrawSeen(island) => seen[island as usize] += 1,
-                Op::Reshuffle => same_epoch = false,
-                Op::Gain(island) => net[island as usize] -= 1,
-                Op::Spend(cards, n) => {
-                    for &card in &cards[..n as usize] {
-                        let i = card as usize;
-                        net[i] += 1;
-                        if net[i] > peak[i] {
-                            peak[i] = net[i];
-                            if peak[i] > self.hand[i] {
-                                missing += 1;
-                            }
-                        }
-                        if same_epoch {
-                            // A draw of i lowers both sides by one; a
-                            // discard of i deepens a shortfall where
-                            // peak[i] >= hand[i] and leaves the pile alone.
-                            let supply = self.pile[i] - seen[i];
-                            let short = (peak[i] - self.hand[i]).max(0);
-                            if short > supply {
-                                return 0;
-                            }
-                            if !draw && peak[i] >= self.hand[i] && short + 1 > supply {
-                                allowed &= !(1 << i);
-                            }
-                        }
-                    }
-                    // A draw of island i lowers `missing` by one where
-                    // peak[i] > hand[i]; a discard raises it where
-                    // peak[i] >= hand[i].
-                    let slack = draws - missing;
-                    let tight = if draw { -1 } else { 0 };
-                    if slack < tight {
-                        return 0;
-                    }
-                    if slack == tight {
-                        let mut fit = 0u16;
-                        for i in 0..NUM_ISLANDS {
-                            let fits = if draw {
-                                peak[i] > self.hand[i]
-                            } else {
-                                peak[i] < self.hand[i]
-                            };
-                            if fits {
-                                fit |= 1 << i;
-                            }
-                        }
-                        allowed &= fit;
-                    }
-                    if allowed == 0 {
-                        return 0;
-                    }
-                }
-                _ => {}
-            }
-        }
-        allowed
-    }
-
-    fn fail(&mut self, frame: usize) -> bool {
-        while self.undo.len() > frame {
-            match self.undo.pop().unwrap() {
-                Undo::Pile(i, d) => self.pile[i as usize] -= d,
-                Undo::Hand(i, d) => self.hand[i as usize] -= d,
-                Undo::Discards(i, d) => self.discards[i as usize] -= d,
-                Undo::Reshuffle(pile, discards) => {
-                    self.pile = pile;
-                    self.discards = discards;
-                }
-            }
-        }
-        false
-    }
-
-    fn run(&mut self, mut position: usize) -> bool {
-        let frame = self.undo.len();
-        let flow = self.flow;
-        while position < flow.ops.len() {
-            match flow.ops[position] {
-                Op::DrawSeen(island) => {
-                    let i = island as usize;
-                    if self.pile[i] == 0 {
-                        return self.fail(frame);
-                    }
-                    self.pile[i] -= 1;
-                    self.undo.push(Undo::Pile(island, -1));
-                }
-                Op::Gain(island) => {
-                    self.hand[island as usize] += 1;
-                    self.undo.push(Undo::Hand(island, 1));
-                }
-                Op::Spend(cards, n) | Op::Shed(cards, n) => {
-                    let spend = matches!(flow.ops[position], Op::Spend(..));
-                    for &card in &cards[..n as usize] {
-                        let i = card as usize;
-                        if spend {
-                            if self.hand[i] == 0 {
-                                return self.fail(frame);
-                            }
-                            self.hand[i] -= 1;
-                            self.undo.push(Undo::Hand(card, -1));
-                        }
-                        self.discards[i] += 1;
-                        self.undo.push(Undo::Discards(card, 1));
-                    }
-                }
-                Op::Reshuffle => {
-                    if self.pile.iter().any(|&c| c > 0) {
-                        return self.fail(frame);
-                    }
-                    self.undo.push(Undo::Reshuffle(self.pile, self.discards));
-                    self.pile = self.discards;
-                    self.discards = [0; NUM_ISLANDS];
-                }
-                Op::DrawHidden(epoch) => {
-                    self.pending_draws[epoch] -= 1;
-                    let zone = self.pile;
-                    let (cands, m) = self.candidates(&zone);
-                    let allowed = self.covers_spends(position + 1, true);
-                    for &island in &cands[..m] {
-                        if allowed & (1 << island) == 0 {
-                            continue;
-                        }
-                        if self.budget <= 0 {
-                            break;
-                        }
-                        self.budget -= 1;
-                        let i = island as usize;
-                        self.pile[i] -= 1;
-                        self.hand[i] += 1;
-                        self.lhs[epoch][i] += 1;
-                        self.draw_choices.push(island);
-                        if self.balanced(epoch) && self.run(position + 1) {
-                            return true;
-                        }
-                        self.pile[i] += 1;
-                        self.hand[i] -= 1;
-                        self.lhs[epoch][i] -= 1;
-                        self.draw_choices.pop();
-                    }
-                    self.pending_draws[epoch] += 1;
-                    return self.fail(frame);
-                }
-                Op::DiscardHidden(index, epoch) => {
-                    let return_epoch = if epoch + 1 < flow.num_epochs {
-                        Some(epoch + 1)
-                    } else {
-                        None
-                    };
-                    if let Some(e) = return_epoch {
-                        self.pending_returns[e] -= 1;
-                    }
-                    let zone = self.hand;
-                    let (cands, m) = self.candidates(&zone);
-                    let allowed = self.covers_spends(position + 1, false);
-                    for &island in &cands[..m] {
-                        if allowed & (1 << island) == 0 {
-                            continue;
-                        }
-                        if self.budget <= 0 {
-                            break;
-                        }
-                        self.budget -= 1;
-                        let i = island as usize;
-                        self.hand[i] -= 1;
-                        self.discards[i] += 1;
-                        if let Some(e) = return_epoch {
-                            self.rhs[e][i] += 1;
-                        }
-                        self.discard_choices.push((index, island));
-                        let ok = match return_epoch {
-                            Some(e) => self.balanced(e),
-                            None => true,
-                        };
-                        if ok && self.run(position + 1) {
-                            return true;
-                        }
-                        self.hand[i] += 1;
-                        self.discards[i] -= 1;
-                        if let Some(e) = return_epoch {
-                            self.rhs[e][i] -= 1;
-                        }
-                        self.discard_choices.pop();
-                    }
-                    if let Some(e) = return_epoch {
-                        self.pending_returns[e] += 1;
-                    }
-                    return self.fail(frame);
-                }
-            }
-            position += 1;
-        }
-        true
-    }
+    Flow::new(ops, [2; NUM_ISLANDS])
 }
 
 /// The hidden draw identities in op order and the hidden discard identities
-/// by log index, or None when this attempt found no consistent world.
+/// by log index, in log order.
 type Choices = (Vec<u8>, Vec<(usize, u8)>);
 
-fn search(flow: &Flow, rng: &mut Rng, budget: i64) -> Option<Choices> {
-    let mut pending_draws = vec![0; flow.num_epochs];
-    let mut pending_returns = vec![0; flow.num_epochs];
-    for op in &flow.ops {
-        match *op {
-            Op::DrawHidden(epoch) => pending_draws[epoch] += 1,
-            Op::DiscardHidden(_, epoch) if epoch + 1 < flow.num_epochs => {
-                pending_returns[epoch + 1] += 1
+impl Flow {
+    /// Forward filtering from the initial pile `deck`.
+    fn new(ops: Vec<Op>, deck: Counts) -> Flow {
+        let mut unknown = deck;
+        let mut open_discards = [0; NUM_ISLANDS]; // since the last reshuffle
+        let mut table = Table::default();
+        table.insert(0, 1.0);
+        let mut unknown_before = Vec::with_capacity(ops.len());
+        let mut before = Vec::new();
+        for &op in &ops {
+            unknown_before.push(unknown);
+            let mut next = Table::with_capacity_and_hasher(table.len(), Default::default());
+            match op {
+                Op::DrawSeen(island) => {
+                    let i = island as usize;
+                    for (&key, &weight) in &table {
+                        let pile = unknown[i] - count(key, 0, i) - count(key, X_SHIFT, i);
+                        if pile > 0 {
+                            next.insert(key, weight * pile as f64);
+                        }
+                    }
+                    unknown[i] -= 1;
+                }
+                Op::Gain(island) => {
+                    let i = island as usize;
+                    for (&key, &weight) in &table {
+                        debug_assert!(count(key, 0, i) < 3);
+                        next.insert(key + unit(0, i), weight);
+                    }
+                    unknown[i] += 1;
+                }
+                Op::Spend(cards, n) => {
+                    let cards = &cards[..n as usize];
+                    'states: for (&key, &weight) in &table {
+                        let mut key = key;
+                        for &card in cards {
+                            if count(key, 0, card as usize) == 0 {
+                                continue 'states;
+                            }
+                            key -= unit(0, card as usize);
+                        }
+                        next.insert(key, weight);
+                    }
+                    for &card in cards {
+                        unknown[card as usize] -= 1;
+                        open_discards[card as usize] += 1;
+                    }
+                }
+                Op::Shed(cards, n) => {
+                    next = std::mem::take(&mut table);
+                    for &card in &cards[..n as usize] {
+                        open_discards[card as usize] += 1;
+                    }
+                }
+                Op::Reshuffle => {
+                    // The pile is empty, so X = U - H and each hand maps to
+                    // one state.
+                    for (&key, &weight) in &table {
+                        next.insert(key & HAND_MASK, weight);
+                    }
+                    for i in 0..NUM_ISLANDS {
+                        unknown[i] += open_discards[i];
+                        open_discards[i] = 0;
+                    }
+                }
+                Op::DrawHidden => {
+                    for (&key, &weight) in &table {
+                        for i in 0..NUM_ISLANDS {
+                            let pile = unknown[i] - count(key, 0, i) - count(key, X_SHIFT, i);
+                            if pile > 0 {
+                                debug_assert!(count(key, 0, i) < 3);
+                                add(&mut next, key + unit(0, i), weight * pile as f64);
+                            }
+                        }
+                    }
+                }
+                Op::DiscardHidden(_) => {
+                    for (&key, &weight) in &table {
+                        for i in 0..NUM_ISLANDS {
+                            let held = count(key, 0, i);
+                            if held > 0 {
+                                debug_assert!(count(key, X_SHIFT, i) < 3);
+                                let moved = key - unit(0, i) + unit(X_SHIFT, i);
+                                add(&mut next, moved, weight * held as f64);
+                            }
+                        }
+                    }
+                }
             }
-            _ => {}
+            if matches!(op, Op::DrawSeen(_) | Op::DrawHidden | Op::DiscardHidden(_)) {
+                let total: f64 = next.values().sum();
+                for weight in next.values_mut() {
+                    *weight /= total;
+                }
+            }
+            if matches!(op, Op::DrawHidden | Op::DiscardHidden(_)) {
+                before.push(table);
+            }
+            table = next;
+        }
+        let mut finals: Vec<(Key, f64)> = table.into_iter().collect();
+        finals.sort_unstable_by_key(|&(key, _)| key);
+        Flow {
+            ops,
+            unknown: unknown_before,
+            before,
+            finals,
         }
     }
-    let mut s = Search {
-        flow,
-        rng,
-        pile: [2; NUM_ISLANDS],
-        hand: [0; NUM_ISLANDS],
-        discards: [0; NUM_ISLANDS],
-        lhs: flow.observed.clone(),
-        rhs: flow.known_pile.clone(),
-        pending_draws,
-        pending_returns,
-        draw_choices: Vec::new(),
-        discard_choices: Vec::new(),
-        budget,
-        undo: Vec::with_capacity(flow.ops.len() * 2),
-    };
-    if !(0..flow.num_epochs).all(|e| s.balanced(e)) {
-        return None;
+
+    /// The state before the non-decision op at `position`, given `key` after.
+    fn undo(&self, position: usize, key: Key) -> Key {
+        match self.ops[position] {
+            Op::Gain(island) => key - unit(0, island as usize),
+            Op::Spend(cards, n) => cards[..n as usize]
+                .iter()
+                .fold(key, |key, &card| key + unit(0, card as usize)),
+            Op::Reshuffle => {
+                let unknown = &self.unknown[position];
+                (0..NUM_ISLANDS).fold(key & HAND_MASK, |k, i| {
+                    k + (((unknown[i] - count(key, 0, i)) as Key) << (X_SHIFT + 2 * i))
+                })
+            }
+            _ => key,
+        }
     }
-    if s.run(0) {
-        Some((s.draw_choices, s.discard_choices))
-    } else {
-        None
+
+    /// For the decision op at `position` (the `decision`-th one), each
+    /// island's predecessor of `key` and weight, proportional to the
+    /// posterior; a weight of 0 marks an impossible island.
+    fn options(&self, position: usize, decision: usize, key: Key) -> [(Key, f64); NUM_ISLANDS] {
+        let draw = matches!(self.ops[position], Op::DrawHidden);
+        let (unknown, table) = (&self.unknown[position], &self.before[decision]);
+        let mut options = [(0, 0.0); NUM_ISLANDS];
+        for (i, option) in options.iter_mut().enumerate() {
+            let (previous, transition) = if draw {
+                if count(key, 0, i) == 0 {
+                    continue;
+                }
+                let previous = key - unit(0, i);
+                let pile = unknown[i] - count(previous, 0, i) - count(previous, X_SHIFT, i);
+                (previous, pile)
+            } else {
+                if count(key, X_SHIFT, i) == 0 {
+                    continue;
+                }
+                let previous = key + unit(0, i) - unit(X_SHIFT, i);
+                (previous, count(previous, 0, i))
+            };
+            if let Some(&weight) = table.get(&previous) {
+                *option = (previous, weight * transition.max(0) as f64);
+            }
+        }
+        options
     }
+
+    /// Backward sampling; None if no world is consistent with the log.
+    fn sample(&self, rng: &mut Rng) -> Option<Choices> {
+        let weights: Vec<f64> = self.finals.iter().map(|&(_, w)| w).collect();
+        let mut key = self.finals[pick(&weights, rng)?].0;
+        let mut decision = self.before.len();
+        let (mut draws, mut discards) = (Vec::new(), Vec::new());
+        for position in (0..self.ops.len()).rev() {
+            match self.ops[position] {
+                Op::DrawHidden | Op::DiscardHidden(_) => {
+                    decision -= 1;
+                    let options = self.options(position, decision, key);
+                    let island = pick(&options.map(|(_, w)| w), rng)?;
+                    key = options[island].0;
+                    match self.ops[position] {
+                        Op::DiscardHidden(index) => discards.push((index, island as u8)),
+                        _ => draws.push(island as u8),
+                    }
+                }
+                _ => key = self.undo(position, key),
+            }
+        }
+        draws.reverse();
+        discards.reverse();
+        Some((draws, discards))
+    }
+}
+
+/// An index drawn in proportion to `weights`, never one of weight 0.
+fn pick(weights: &[f64], rng: &mut Rng) -> Option<usize> {
+    let mut threshold = rng.random() * weights.iter().sum::<f64>();
+    let mut last = None;
+    for (i, &weight) in weights.iter().enumerate() {
+        if weight > 0.0 {
+            last = Some(i);
+            threshold -= weight;
+            if threshold < 0.0 {
+                break;
+            }
+        }
+    }
+    last
 }
 
 /// Replays the log with every hidden identity forced; None if the engine
@@ -505,9 +413,9 @@ fn apply(
     Some(s)
 }
 
-/// `resample_from_infostate`: a world drawn from those consistent with
-/// `viewer`'s observations of the logged game. `flow` is `compile(entries,
-/// viewer)`, which depends only on the log, so callers compile it once.
+/// `resample_from_infostate`: a world drawn from the posterior over those
+/// consistent with `viewer`'s observations of the logged game. `flow` is
+/// `compile(entries, viewer)`.
 pub fn resample(
     entries: &[Entry],
     flow: &Flow,
@@ -515,23 +423,11 @@ pub fn resample(
     rng: &mut Rng,
     history: &mut Vec<i64>,
 ) -> Result<State, String> {
-    for attempt in 0..=MAX_ATTEMPTS {
-        let budget = if attempt < MAX_ATTEMPTS {
-            SEARCH_BUDGET
-        } else {
-            FALLBACK_BUDGET
-        };
-        let Some(choices) = search(flow, rng, budget) else {
-            continue;
-        };
-        if let Some(state) = apply(entries, viewer, &choices, history) {
-            return Ok(state);
-        }
-    }
-    Err(format!(
-        "no world consistent with the log found in {MAX_ATTEMPTS} attempts \
-         and a search of {FALLBACK_BUDGET} steps"
-    ))
+    let choices = flow
+        .sample(rng)
+        .ok_or("no world is consistent with the log")?;
+    apply(entries, viewer, &choices, history)
+        .ok_or_else(|| "the engine rejected a sampled world".into())
 }
 
 #[cfg(test)]
@@ -539,24 +435,205 @@ mod tests {
     use super::*;
     use crate::engine::replay;
 
-    /// Game 619 of `nn-v1-20k-selfplay.jsonl` (seed 126) after 44 actions,
-    /// seen by player 1. Player 0's open plays force its first seven hidden
-    /// draws to be both 10s and one each of 1, 3, 6, 9 and 11. Without
-    /// `covers_spends`, 44% of searches here ran out of budget, so over
-    /// millions of resamples twenty failures in a row did happen.
+    type Posterior = HashMap<Vec<u8>, f64>;
+
+    /// The exact posterior over hidden identities (one island per decision
+    /// op, in op order) by direct simulation of the generative model on
+    /// concrete zones, normalized.
+    fn brute_force(ops: &[Op], deck: Counts) -> Posterior {
+        fn run(
+            ops: &[Op],
+            pile: Counts,
+            hand: Counts,
+            discards: Counts,
+            weight: f64,
+            choices: &mut Vec<u8>,
+            out: &mut Posterior,
+        ) {
+            let Some((&op, rest)) = ops.split_first() else {
+                *out.entry(choices.clone()).or_insert(0.0) += weight;
+                return;
+            };
+            let (mut p, mut h, mut d) = (pile, hand, discards);
+            match op {
+                Op::DrawSeen(island) => {
+                    let i = island as usize;
+                    if pile[i] > 0 {
+                        p[i] -= 1;
+                        run(rest, p, h, d, weight * pile[i] as f64, choices, out);
+                    }
+                }
+                Op::DrawHidden | Op::DiscardHidden(_) => {
+                    let draw = matches!(op, Op::DrawHidden);
+                    let from = if draw { pile } else { hand };
+                    for i in 0..NUM_ISLANDS {
+                        if from[i] == 0 {
+                            continue;
+                        }
+                        let (mut p, mut h, mut d) = (pile, hand, discards);
+                        if draw {
+                            p[i] -= 1;
+                            h[i] += 1;
+                        } else {
+                            h[i] -= 1;
+                            d[i] += 1;
+                        }
+                        choices.push(i as u8);
+                        run(rest, p, h, d, weight * from[i] as f64, choices, out);
+                        choices.pop();
+                    }
+                }
+                Op::Gain(island) => {
+                    h[island as usize] += 1;
+                    run(rest, p, h, d, weight, choices, out);
+                }
+                Op::Spend(cards, n) | Op::Shed(cards, n) => {
+                    for &card in &cards[..n as usize] {
+                        if matches!(op, Op::Spend(..)) {
+                            if h[card as usize] == 0 {
+                                return;
+                            }
+                            h[card as usize] -= 1;
+                        }
+                        d[card as usize] += 1;
+                    }
+                    run(rest, p, h, d, weight, choices, out);
+                }
+                Op::Reshuffle => {
+                    if pile.iter().all(|&c| c == 0) {
+                        run(rest, discards, h, [0; NUM_ISLANDS], weight, choices, out);
+                    }
+                }
+            }
+        }
+        let mut out = Posterior::new();
+        let none = [0; NUM_ISLANDS];
+        run(ops, deck, none, none, 1.0, &mut Vec::new(), &mut out);
+        let total: f64 = out.values().sum();
+        out.values_mut().for_each(|w| *w /= total);
+        out
+    }
+
+    /// The exact probability `Flow::sample` gives each assignment of hidden
+    /// identities, by walking every backward path.
+    fn posterior(flow: &Flow) -> Posterior {
+        fn walk(
+            flow: &Flow,
+            position: usize,
+            decision: usize,
+            key: Key,
+            probability: f64,
+            suffix: &mut Vec<u8>,
+            out: &mut Posterior,
+        ) {
+            if position == 0 {
+                let choices: Vec<u8> = suffix.iter().rev().copied().collect();
+                *out.entry(choices).or_insert(0.0) += probability;
+                return;
+            }
+            let position = position - 1;
+            if !matches!(flow.ops[position], Op::DrawHidden | Op::DiscardHidden(_)) {
+                let key = flow.undo(position, key);
+                return walk(flow, position, decision, key, probability, suffix, out);
+            }
+            let options = flow.options(position, decision - 1, key);
+            let total: f64 = options.iter().map(|&(_, w)| w).sum();
+            for (island, &(previous, weight)) in options.iter().enumerate() {
+                if weight > 0.0 {
+                    suffix.push(island as u8);
+                    let p = probability * weight / total;
+                    walk(flow, position, decision - 1, previous, p, suffix, out);
+                    suffix.pop();
+                }
+            }
+        }
+        let mut out = Posterior::new();
+        let total: f64 = flow.finals.iter().map(|&(_, w)| w).sum();
+        for &(key, weight) in &flow.finals {
+            let (n, d) = (flow.ops.len(), flow.before.len());
+            walk(flow, n, d, key, weight / total, &mut Vec::new(), &mut out);
+        }
+        out
+    }
+
+    fn assert_close(actual: &Posterior, expected: &Posterior) {
+        assert_eq!(actual.len(), expected.len());
+        for (choices, &p) in expected {
+            let q = actual.get(choices).copied().unwrap_or(f64::NAN);
+            assert!((p - q).abs() < 1e-12, "{choices:?}: {q} != {p}");
+        }
+    }
+
+    fn deck(counts: &[(usize, i32)]) -> Counts {
+        let mut deck = [0; NUM_ISLANDS];
+        for &(island, n) in counts {
+            deck[island] = n;
+        }
+        deck
+    }
+
+    const ALOA: u8 = 0;
+    const BARI: u8 = 1;
+    const COCO: u8 = 2;
+
+    /// `test_determinize.py`'s small-deck flows. Mixed: six cards, two per
+    /// island, with hidden draws on both sides of a reshuffle, hidden
+    /// discards (one possibly of a pair, one returning into the new pile),
+    /// open plays of one and two cards, a witnessed take and the viewer's
+    /// own play. Two discards: which came last is itself hidden, and a pair
+    /// in hand doubles one order's weight.
     #[test]
-    fn forced_hidden_draws_do_not_exhaust_the_budget() {
-        let history = [
-            1, 10, 9, 8, 2, 7, 0, 1, 0, 135, 11, 137, 4, 135, 10, 137, 3, 5, 135, 3, 13, 135, 9,
-            42, 135, 6, 21, 137, 4, 51, 26, 10, 137, 5, 25, 135, 11, 19, 50, 12, 135, 7, 47, 6,
+    fn sampler_matches_the_exact_posterior_on_a_small_deck() {
+        use Op::*;
+        let mixed = vec![
+            DrawHidden,
+            DrawHidden,
+            DrawHidden,
+            DrawSeen(COCO),
+            Gain(COCO),
+            DrawSeen(BARI),
+            Spend([BARI, 0], 1),
+            DiscardHidden(7),
+            Shed([BARI, 0], 1),
+            DrawSeen(ALOA),
+            Reshuffle,
+            DrawSeen(BARI),
+            DrawHidden,
+            Spend([COCO, ALOA], 2),
+            DiscardHidden(14),
         ];
-        let (_, entries) = replay(&history).unwrap();
-        let flow = compile(&entries, 1);
-        let mut rng = Rng::new(1);
-        let mut scratch = Vec::new();
-        for _ in 0..500 {
-            let choices = search(&flow, &mut rng, SEARCH_BUDGET).expect("search ran out of budget");
-            assert!(apply(&entries, 1, &choices, &mut scratch).is_some());
+        let two_discards = vec![
+            DrawHidden,
+            DrawHidden,
+            DrawHidden,
+            DiscardHidden(3),
+            DiscardHidden(4),
+        ];
+        let cases = [
+            (mixed, deck(&[(0, 2), (1, 2), (2, 2)])),
+            (two_discards, deck(&[(0, 3), (1, 1)])),
+        ];
+        for (ops, deck) in cases {
+            let expected = brute_force(&ops, deck);
+            assert!(expected.len() > 1);
+            assert_close(&posterior(&Flow::new(ops, deck)), &expected);
+        }
+    }
+
+    /// Issue #32: with six distinct islands visible to seat 1 after the
+    /// deal, seat 0's first card is a given visible island with probability
+    /// 1/18 (one copy left to be seen, against two of an unseen island).
+    #[test]
+    fn seen_draws_weigh_the_opponents_deal() {
+        let (_, entries) = replay(&[0, 1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let posterior = posterior(&compile(&entries, 1));
+        for island in [3, 6] {
+            let marginal: f64 = posterior
+                .iter()
+                .filter(|(choices, _)| choices[0] == island)
+                .map(|(_, &p)| p)
+                .sum();
+            assert!((marginal - 1.0 / 18.0).abs() < 1e-12, "{island}: {marginal}");
         }
     }
 }
