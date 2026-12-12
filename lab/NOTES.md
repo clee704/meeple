@@ -18,7 +18,8 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
-opponents, by default `nn4-search-20k-c2`, `nn3-search-20k-c2`,
+opponents, by default `nn4-search-20k-c2-mast0.25-nst4`,
+`nn4-search-20k-c2`, `nn3-search-20k-c2`,
 `nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`, `fit-2k-c1` and `greedy`,
 or the names or specs
 given by repeated `--agent`, first as default; the chosen one takes the
@@ -447,6 +448,27 @@ With v4 at 20,000 iterations, c=2, on the server:
 - The eps 0.75 loss shows that rollout quality matters, so a better rollout
   policy (contextual MAST, a learned policy) is the next lever.
 
+a0e7e6d added two rollout-policy options, both off by default:
+`mast_island=1` (name suffix `-island`) keys a face-up draw by the island
+of the card in the slot instead of the slot, and `nst=N` (`-nstN`) adds
+N-gram selection (Tak, Winands and Bjornsson 2012): MAST also keeps
+statistics for (previous rollout move, move) pairs and, once a pair has N
+samples, averages its mean with the move's own. Same settings as above:
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| island keys | slot keys | 203-197-0 | 0.507 (0.459-0.556) |
+| NST 4 | off | 426-373-1 (800 games) | 0.533 (0.498-0.567) |
+| MAST eps 0.25, NST 4 | eps 0.5, off | 428-370-2 (800 games) | 0.536 (0.502-0.571) |
+| MAST eps 0.25, NST 2 | eps 0.25, NST 4 | 197-203-0 | 0.492 (0.444-0.541) |
+| MAST eps 0.25, NST 8 | eps 0.25, NST 4 | 188-210-2 | 0.472 (0.424-0.521) |
+
+- Island keys make no difference. NST gains about +23 Elo at 3% more time
+  per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
+  The two gains do not add up.
+- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2660) is the strongest agent and
+  the play page's default opponent.
+
 ### Elo
 
 `lab.elo` fits one Bradley-Terry rating per named version to every result
@@ -461,6 +483,7 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
+| nn4-search-20k-c2-mast0.25-nst4 | 2660 | 112 |
 | nn4-search-20k-c2-mast0.25 | 2651 | 112 |
 | nn4-search-20k-c2 | 2635 | 109 |
 | nn4-search-256-20k-c2 | 2624 | 112 |
@@ -552,11 +575,9 @@ play may have no simple rule.
      `scale-*`).
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
-2. Contextual MAST, the next step: key face-up draws by the card's island
-   instead of the slot, then try a key that adds the previous move (an
-   n-gram). Rollout length and MAST epsilon are tuned for v4 ("Value net
-   leaf"), and more random rollouts lose clearly (0.395 at eps 0.75), so a
-   better rollout policy is the most direct lever left.
+2. Contextual MAST is done: island keys did nothing, and NST with MAST eps
+   0.25 gained about +25 Elo (`nn4-search-20k-c2-mast0.25-nst4`). The
+   search settings are now tuned for v4.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
@@ -565,9 +586,12 @@ play may have no simple rule.
    expansion.
 5. Give each new version a name in `lab/versions.py` and enough games
    against its predecessor to keep it in the Elo table ("Elo").
-6. A policy head on the value net (move priors for selection and rollouts)
-   is the longer-term path; train it on the server's GPU once the data
-   outgrows the Mac.
+6. A policy net, the next step: the `nn-*` self-play logs already hold
+   root visits per legal action at every searched decision, so a move
+   prior can be trained from them on the Mac. Use it first as a prior in
+   selection (PUCT-style progressive bias, step 4), where it costs one
+   forward pass per expanded node; rollouts take too many steps for a net
+   per move.
 7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
@@ -596,4 +620,7 @@ page's lobby offers several of them with their Elo. 3858b25 fixed the
 sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 (`nn4-search-20k-c2`, Elo 2635, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
-significantly. Next action: contextual MAST (step 2).
+significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2660) is the
+strongest agent and the play page's default. Next action: a policy prior
+trained on the logged root visits (step 6).
