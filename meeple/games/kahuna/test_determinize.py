@@ -172,6 +172,28 @@ def test_sampler_matches_the_exact_posterior_on_a_small_deck(flow):
     assert determinize._posterior(flow) == expected
 
 
+def test_samples_follow_the_exact_posterior():
+    # `_posterior` checks the weights `_sample` reads; this checks that the
+    # random picks follow them.
+    prepared, rng, count = determinize._prepare(_MIXED, 1.0), random.Random(0), 5000
+    frequencies: Counter = Counter()
+    for _ in range(count):
+        draws, discards = determinize._sample(prepared, rng)
+        draw_iter = iter(draws)
+        frequencies[
+            tuple(
+                next(draw_iter) if op[0] == "draw_hidden" else discards[op[1]]
+                for op in _MIXED.ops
+                if op[0] in ("draw_hidden", "discard_hidden")
+            )
+        ] += 1
+    expected = determinize._posterior(_MIXED)
+    assert set(frequencies) <= set(expected)
+    for choices, probability in expected.items():
+        spread = (float(probability) * (1 - float(probability)) / count) ** 0.5
+        assert abs(frequencies[choices] / count - probability) < 5 * spread + 1e-3
+
+
 def test_sampler_matches_the_exact_posterior_on_a_real_opening():
     # The opponent plays a card openly and takes one face-up; the viewer plays.
     state = _play_random(game_seed=2, plies=3)
