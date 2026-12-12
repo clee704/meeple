@@ -26,8 +26,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(out["commit"], "abc1234")
 
     def test_nested_pools_rejected(self):
-        with self.assertRaisesRegex(ValueError, "--workers 1"):
-            run("greedy", PARALLEL, games=2, seed=0, workers=2)
+        for spec in (PARALLEL, f"rules:take3@{PARALLEL}"):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "--workers 1"):
+                run("greedy", spec, games=2, seed=0, workers=2)
+
+    def test_no_workers_rejected(self):
+        for workers in (0, -1):
+            with self.subTest(workers=workers), self.assertRaisesRegex(ValueError, "at least 1"):
+                run("greedy", "random", games=1, seed=0, workers=workers)
 
 
 if __name__ == "__main__":

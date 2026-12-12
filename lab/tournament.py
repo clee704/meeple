@@ -192,7 +192,11 @@ def git_commit() -> str | None:
 
 def _own_pool(spec: str) -> bool:
     """Whether the agent of `spec` starts its own process pool per search."""
-    if spec.partition(":")[0] != "ismcts":
+    name, _, args = resolve(spec).partition(":")
+    if name == "rules":  # the base agent after `@` searches for it
+        base = args.partition("@")[2]
+        return bool(base) and _own_pool(base)
+    if name != "ismcts":
         return False
     agent = make_agent(spec)
     return agent.trees > 1 and agent.parallel
@@ -207,6 +211,8 @@ def run(
     log_path: str | None = None,
     commit: str | None = None,
 ) -> dict:
+    if workers < 1:
+        raise ValueError(f"--workers must be at least 1, not {workers}")
     spec_a, spec_b = resolve(spec_a), resolve(spec_b)
     # Pool workers are daemonic and cannot start the agent's own pool.
     if workers > 1 and (_own_pool(spec_a) or _own_pool(spec_b)):
