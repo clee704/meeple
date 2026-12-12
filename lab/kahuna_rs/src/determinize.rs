@@ -14,6 +14,9 @@ use crate::rng::Rng;
 
 const MAX_ATTEMPTS: usize = 20;
 const SEARCH_BUDGET: i64 = 20_000;
+/// The budget of one last search after `MAX_ATTEMPTS` failures, so that a
+/// rare hard position costs time rather than the game.
+const FALLBACK_BUDGET: i64 = 10_000_000;
 
 type Counts = [i32; NUM_ISLANDS];
 
@@ -206,6 +209,91 @@ impl Search<'_> {
         (out, m)
     }
 
+    /// The islands (as a bit mask) whose move into (`draw`, a hidden draw)
+    /// or out of (a hidden discard) the opponent's hand
+    /// keeps the opponent's later open plays coverable. Before each play
+    /// from `from` on, let an island's shortfall be the copies the plays so
+    /// far need beyond the hand and the witnessed gains. The shortfalls
+    /// together must not outnumber the hidden draws in between, and until
+    /// the next reshuffle each must fit in that island's pile minus the
+    /// copies seen drawn meanwhile. Later hidden discards (which only
+    /// deepen shortfalls) and later epochs' piles are left out, so this
+    /// never rejects a feasible choice. Without it, a draw or discard that
+    /// starves a later play is found out only at that play, and the search
+    /// can spend its whole budget below the mistake.
+    fn covers_spends(&self, from: usize, draw: bool) -> u16 {
+        let mut allowed = (1u16 << NUM_ISLANDS) - 1;
+        // net[i]: plays minus gains of island i since `from`; peak[i]: its
+        // running maximum, so the shortfall is max(0, peak[i] - hand[i]);
+        // missing: the sum of the shortfalls.
+        let mut net = [0i32; NUM_ISLANDS];
+        let mut peak = [0i32; NUM_ISLANDS];
+        let mut seen = [0i32; NUM_ISLANDS];
+        let mut same_epoch = true;
+        let mut missing = 0;
+        let mut draws = 0;
+        for op in &self.flow.ops[from..] {
+            match *op {
+                Op::DrawHidden(_) => draws += 1,
+                Op::DrawSeen(island) => seen[island as usize] += 1,
+                Op::Reshuffle => same_epoch = false,
+                Op::Gain(island) => net[island as usize] -= 1,
+                Op::Spend(cards, n) => {
+                    for &card in &cards[..n as usize] {
+                        let i = card as usize;
+                        net[i] += 1;
+                        if net[i] > peak[i] {
+                            peak[i] = net[i];
+                            if peak[i] > self.hand[i] {
+                                missing += 1;
+                            }
+                        }
+                        if same_epoch {
+                            // A draw of i lowers both sides by one; a
+                            // discard of i deepens a shortfall where
+                            // peak[i] >= hand[i] and leaves the pile alone.
+                            let supply = self.pile[i] - seen[i];
+                            let short = (peak[i] - self.hand[i]).max(0);
+                            if short > supply {
+                                return 0;
+                            }
+                            if !draw && peak[i] >= self.hand[i] && short + 1 > supply {
+                                allowed &= !(1 << i);
+                            }
+                        }
+                    }
+                    // A draw of island i lowers `missing` by one where
+                    // peak[i] > hand[i]; a discard raises it where
+                    // peak[i] >= hand[i].
+                    let slack = draws - missing;
+                    let tight = if draw { -1 } else { 0 };
+                    if slack < tight {
+                        return 0;
+                    }
+                    if slack == tight {
+                        let mut fit = 0u16;
+                        for i in 0..NUM_ISLANDS {
+                            let fits = if draw {
+                                peak[i] > self.hand[i]
+                            } else {
+                                peak[i] < self.hand[i]
+                            };
+                            if fits {
+                                fit |= 1 << i;
+                            }
+                        }
+                        allowed &= fit;
+                    }
+                    if allowed == 0 {
+                        return 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+        allowed
+    }
+
     fn fail(&mut self, frame: usize) -> bool {
         while self.undo.len() > frame {
             match self.undo.pop().unwrap() {
@@ -265,7 +353,11 @@ impl Search<'_> {
                     self.pending_draws[epoch] -= 1;
                     let zone = self.pile;
                     let (cands, m) = self.candidates(&zone);
+                    let allowed = self.covers_spends(position + 1, true);
                     for &island in &cands[..m] {
+                        if allowed & (1 << island) == 0 {
+                            continue;
+                        }
                         if self.budget <= 0 {
                             break;
                         }
@@ -297,7 +389,11 @@ impl Search<'_> {
                     }
                     let zone = self.hand;
                     let (cands, m) = self.candidates(&zone);
+                    let allowed = self.covers_spends(position + 1, false);
                     for &island in &cands[..m] {
+                        if allowed & (1 << island) == 0 {
+                            continue;
+                        }
                         if self.budget <= 0 {
                             break;
                         }
@@ -339,7 +435,7 @@ impl Search<'_> {
 /// by log index, or None when this attempt found no consistent world.
 type Choices = (Vec<u8>, Vec<(usize, u8)>);
 
-fn search(flow: &Flow, rng: &mut Rng) -> Option<Choices> {
+fn search(flow: &Flow, rng: &mut Rng, budget: i64) -> Option<Choices> {
     let mut pending_draws = vec![0; flow.num_epochs];
     let mut pending_returns = vec![0; flow.num_epochs];
     for op in &flow.ops {
@@ -363,7 +459,7 @@ fn search(flow: &Flow, rng: &mut Rng) -> Option<Choices> {
         pending_returns,
         draw_choices: Vec::new(),
         discard_choices: Vec::new(),
-        budget: SEARCH_BUDGET,
+        budget,
         undo: Vec::with_capacity(flow.ops.len() * 2),
     };
     if !(0..flow.num_epochs).all(|e| s.balanced(e)) {
@@ -419,8 +515,13 @@ pub fn resample(
     rng: &mut Rng,
     history: &mut Vec<i64>,
 ) -> Result<State, String> {
-    for _ in 0..MAX_ATTEMPTS {
-        let Some(choices) = search(flow, rng) else {
+    for attempt in 0..=MAX_ATTEMPTS {
+        let budget = if attempt < MAX_ATTEMPTS {
+            SEARCH_BUDGET
+        } else {
+            FALLBACK_BUDGET
+        };
+        let Some(choices) = search(flow, rng, budget) else {
             continue;
         };
         if let Some(state) = apply(entries, viewer, &choices, history) {
@@ -428,6 +529,34 @@ pub fn resample(
         }
     }
     Err(format!(
-        "no world consistent with the log sampled in {MAX_ATTEMPTS} attempts"
+        "no world consistent with the log found in {MAX_ATTEMPTS} attempts \
+         and a search of {FALLBACK_BUDGET} steps"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::replay;
+
+    /// Game 619 of `nn-v1-20k-selfplay.jsonl` (seed 126) after 44 actions,
+    /// seen by player 1. Player 0's open plays force its first seven hidden
+    /// draws to be both 10s and one each of 1, 3, 6, 9 and 11. Without
+    /// `covers_spends`, 44% of searches here ran out of budget, so over
+    /// millions of resamples twenty failures in a row did happen.
+    #[test]
+    fn forced_hidden_draws_do_not_exhaust_the_budget() {
+        let history = [
+            1, 10, 9, 8, 2, 7, 0, 1, 0, 135, 11, 137, 4, 135, 10, 137, 3, 5, 135, 3, 13, 135, 9,
+            42, 135, 6, 21, 137, 4, 51, 26, 10, 137, 5, 25, 135, 11, 19, 50, 12, 135, 7, 47, 6,
+        ];
+        let (_, entries) = replay(&history).unwrap();
+        let flow = compile(&entries, 1);
+        let mut rng = Rng::new(1);
+        let mut scratch = Vec::new();
+        for _ in 0..500 {
+            let choices = search(&flow, &mut rng, SEARCH_BUDGET).expect("search ran out of budget");
+            assert!(apply(&entries, 1, &choices, &mut scratch).is_some());
+        }
+    }
 }
