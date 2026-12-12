@@ -5,25 +5,25 @@ torch or the kahuna_rs wheel.
         python -m unittest lab.test_nn_train
 """
 
+import importlib.util
 import json
 import os
 import tempfile
 import unittest
 import zlib
 
-from lab import _env  # noqa: F401
+from lab._env import have_kahuna_rs
 
-try:
+HAVE_DEPS = importlib.util.find_spec("numpy") is not None and have_kahuna_rs()
+if HAVE_DEPS:
     import kahuna_rs
     import numpy as np
     import torch
 
-    HAVE_DEPS = hasattr(kahuna_rs, "Searcher") and hasattr(torch, "nn")
-except ImportError:
-    HAVE_DEPS = False
-
+    # lab._env stubs torch when it is missing; the stub has no `nn`.
+    HAVE_DEPS = hasattr(torch, "nn")
 if HAVE_DEPS:
-    from lab.nn_train import PARITY, check_rust, mlp, save_nn
+    from lab.nn_train import PARITY, check_rust, mlp, publish, save_nn
     from lab.tournament import play_game
 
 
@@ -42,10 +42,13 @@ class CheckRustTest(unittest.TestCase):
         with open(self.log, "w") as f:
             f.write(json.dumps({"actions": actions}) + "\n")
 
-    def check(self, hidden, globs=None):
+    def model(self, hidden):
         torch.manual_seed(0)
         sizes = [kahuna_rs.NUM_INPUTS, hidden, 1]
-        model = mlp(sizes)
+        return mlp(sizes), sizes
+
+    def check(self, hidden, globs=None):
+        model, sizes = self.model(hidden)
         path = os.path.join(self.dir, "net.bin")
         save_nn(path, model, sizes)
         return check_rust(model, path, [self.log] if globs is None else globs)
@@ -60,6 +63,30 @@ class CheckRustTest(unittest.TestCase):
     def test_no_states(self):
         with self.assertRaisesRegex(ValueError, "no validation"):
             self.check(8, globs=[os.path.join(self.dir, "none-*.jsonl")])
+
+    def test_nan_net_not_published(self):
+        model, sizes = self.model(8)
+        with torch.no_grad():
+            model[-1].bias.fill_(float("nan"))
+        out = os.path.join(self.dir, "net.bin")
+        with open(out, "wb") as f:
+            f.write(b"old")
+        with self.assertRaisesRegex(ValueError, "non-finite"):
+            publish(model, sizes, out, [self.log])
+        with open(out, "rb") as f:
+            self.assertEqual(f.read(), b"old")
+        self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin"])
+
+    def test_publish_leaves_other_runs_staging_alone(self):
+        model, sizes = self.model(8)
+        out = os.path.join(self.dir, "net.bin")
+        # What a concurrent run under the old fixed staging name would write.
+        with open(out + ".new", "wb") as f:
+            f.write(b"other run")
+        self.assertLess(publish(model, sizes, out, [self.log]), PARITY)
+        with open(out + ".new", "rb") as f:
+            self.assertEqual(f.read(), b"other run")
+        self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin", "net.bin.new"])
 
 
 if __name__ == "__main__":

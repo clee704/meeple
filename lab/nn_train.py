@@ -23,6 +23,7 @@ import math
 import os
 import random
 import struct
+import tempfile
 import zlib
 
 import kahuna_rs
@@ -151,6 +152,9 @@ def check_rust(model, path, globs, count=40) -> float:
             if s.is_terminal() or s.current_player() < 0:
                 continue
             got = kahuna_rs.nn_logit(actions[:i], sizes, weights)
+            # max() would keep `worst` over a NaN difference.
+            if not (math.isfinite(got) and math.isfinite(want[k])):
+                raise ValueError(f"non-finite logit: Rust {got}, torch {want[k]}")
             worst = max(worst, abs(got - float(want[k])))
             k += 1
             seen += 1
@@ -158,6 +162,25 @@ def check_rust(model, path, globs, count=40) -> float:
                 return worst
     if not seen:
         raise ValueError(f"no validation decision states in {globs} to check the net on")
+    return worst
+
+
+def publish(model, sizes, out, globs) -> float:
+    """Write the net to `out` only once Rust loads and agrees with it; return
+    the worst logit difference. Stages to a file of its own beside `out`, so
+    concurrent runs never publish each other's unchecked weights."""
+    prefix, folder = os.path.basename(out) + ".", os.path.dirname(out) or "."
+    fd, staged = tempfile.mkstemp(prefix=prefix, dir=folder)
+    os.close(fd)
+    try:
+        save_nn(staged, model, sizes)
+        worst = check_rust(model, staged, globs)
+        if worst > PARITY:
+            raise ValueError(f"Rust vs torch max |logit diff| {worst:.2e} > {PARITY}")
+        os.replace(staged, out)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
     return worst
 
 
@@ -226,17 +249,7 @@ def main():
                 *metrics(search[val_idx][sv], yv[sv]), *metrics(net[sv], yv[sv])
             )
         )
-    # Replace the published net only once Rust loads and agrees with it.
-    staged = f"{args.out}.new"
-    save_nn(staged, model, sizes)
-    try:
-        worst = check_rust(model, staged, args.globs)
-        if worst > PARITY:
-            raise ValueError(f"Rust vs torch max |logit diff| {worst:.2e} > {PARITY}")
-    except ValueError:
-        os.remove(staged)
-        raise
-    os.replace(staged, args.out)
+    worst = publish(model, sizes, args.out, args.globs)
     print(f"wrote {args.out}; Rust vs torch max |logit diff| {worst:.2e}")
     print(json.dumps({k: list(v) for k, v in rows.items()}))
 
