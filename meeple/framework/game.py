@@ -58,11 +58,14 @@ class State(ABC):
     def resample_from_infostate(self, player: int, rng: random.Random) -> "State":
         """ISMCTS determinization: a full state drawn from the worlds
         consistent with `player`'s information state — the sampled state's
-        `information_state_key(player)` must equal this state's. Hidden
-        chance outcomes are re-sampled from their distribution conditioned
-        on `player`'s observations; where an *opponent decision* hides an
-        identity (not chance — e.g. which card a face-down discard was),
-        sampling is uniform over the consistent choices, never from an
+        `information_state_key(player)` must equal this state's. The state
+        is drawn from the posterior given `player`'s observations under a
+        fixed model: each hidden chance outcome follows its chance
+        distribution, and where an *opponent decision* hides an identity
+        (not chance — e.g. which card a face-down discard was), the hidden
+        choice is a uniformly random one among those the opponent could
+        make (a uniformly random card of those the opponent held), with
+        every visible opponent action taken as given — never from an
         opponent model. Belief-weighted determinization belongs in `ai/`,
         layered on top of this chance-correct sampler. Perfect-info games
         return `self` (states are immutable)."""

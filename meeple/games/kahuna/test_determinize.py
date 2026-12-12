@@ -6,6 +6,8 @@ states (as used in test_engine.py) don't carry.
 """
 
 import random
+from collections import Counter
+from fractions import Fraction
 
 import pytest
 
@@ -95,45 +97,99 @@ def test_resampled_worlds_match_the_viewers_information_state(game_seed):
         _assert_consistent(state.resample_from_infostate(viewer, random.Random(0)), state, viewer)
 
 
-def test_forced_hidden_draws_do_not_exhaust_the_search_budget():
-    # Seat 0's open plays here force its first seven hidden draws (the Rust
-    # port's regression case). Without the look-ahead pruning, about 40% of
-    # searches ran out of budget.
-    history = [1, 10, 9, 8, 2, 7, 0, 1, 0, 135, 11, 137, 4, 135, 10, 137, 3, 5, 135, 3, 13, 135]
-    history += [9, 42, 135, 6, 21, 137, 4, 51, 26, 10, 137, 5, 25, 135, 11, 19, 50, 12, 135, 7]
-    history += [47, 6]
-    state = KahunaGame().new_initial_state()
-    for action in history:
-        state = state.apply_action(action)
+def _brute_force(flow: determinize._Flow) -> dict[tuple[str, ...], Fraction]:
+    """The exact posterior over hidden identities (one island per decision
+    op, in op order), by direct simulation of the generative model on
+    concrete zones: every draw takes a uniform card from the pile, every
+    hidden discard a uniform card from the hand, and open plays need their
+    cards in hand. Constant denominators are dropped, then normalized."""
+    weights: Counter = Counter()
+
+    def run(position, pile, hand, discards, weight, choices):
+        if position == len(flow.ops):
+            weights[choices] += weight
+            return
+        op = flow.ops[position]
+        kind = op[0]
+        if kind == "draw_seen":
+            if pile[op[1]]:
+                weight *= pile[op[1]]
+                run(position + 1, pile - Counter([op[1]]), hand, discards, weight, choices)
+        elif kind == "draw_hidden":
+            for island in pile:
+                after = (pile - Counter([island]), hand + Counter([island]))
+                run(position + 1, *after, discards, weight * pile[island], (*choices, island))
+        elif kind == "discard_hidden":
+            for island in hand:
+                after = (hand - Counter([island]), discards + Counter([island]))
+                run(position + 1, pile, *after, weight * hand[island], (*choices, island))
+        elif kind == "gain":
+            run(position + 1, pile, hand + Counter([op[1]]), discards, weight, choices)
+        elif kind == "spend":
+            if Counter(op[1]) <= hand:
+                after = (hand - Counter(op[1]), discards + Counter(op[1]))
+                run(position + 1, pile, *after, weight, choices)
+        elif kind == "shed":
+            run(position + 1, pile, hand, discards + Counter(op[1]), weight, choices)
+        else:  # reshuffle: scoring only triggers on an empty pile
+            if not pile:
+                run(position + 1, discards, hand, Counter(), weight, choices)
+
+    run(0, Counter(flow.deck), Counter(), Counter(), 1, ())
+    total = sum(weights.values())
+    return {choices: Fraction(weight, total) for choices, weight in weights.items()}
+
+
+def _flow_of(state: KahunaState, viewer: int) -> determinize._Flow:
     entries = []
     node = state.log
     while node is not None:
         entries.append(node)
         node = node.parent
-    flow = determinize._compile(entries[::-1], 1)
-    rng = random.Random(1)
-    for _ in range(100):
-        assert determinize._search(flow, rng, determinize._SEARCH_BUDGET) is not None
+    return determinize._compile(entries[::-1], viewer)
 
 
-def test_fallback_search_runs_when_normal_attempts_fail(monkeypatch):
-    # With no step budget every normal attempt fails, so only the larger
-    # fallback search can produce the sample.
-    monkeypatch.setattr(determinize, "_SEARCH_BUDGET", 0)
-    search, budgets = determinize._search, []
+# Six cards, two per island: hidden draws on both sides of a reshuffle,
+# hidden discards (one possibly of a pair, one returning into the new pile),
+# open plays of one and two cards, a witnessed take and the viewer's own play.
+_MIXED_OPS = [("draw_hidden",)] * 3 + [("draw_seen", "COCO"), ("gain", "COCO")]
+_MIXED_OPS += [("draw_seen", "BARI"), ("spend", ("BARI",)), ("discard_hidden", 7)]
+_MIXED_OPS += [("shed", ("BARI",)), ("draw_seen", "ALOA"), ("reshuffle",), ("draw_seen", "BARI")]
+_MIXED_OPS += [("draw_hidden",), ("spend", ("COCO", "ALOA")), ("discard_hidden", 14)]
+_MIXED = determinize._Flow(_MIXED_OPS, Counter(("ALOA", "BARI", "COCO") * 2))
+# Two hidden discards in one epoch, so which came last is itself hidden and
+# a pair in hand doubles one order's weight.
+_TWO_DISCARDS = determinize._Flow(
+    [("draw_hidden",)] * 3 + [("discard_hidden", 3), ("discard_hidden", 4)],
+    Counter({"ALOA": 3, "BARI": 1}),
+)
 
-    def spy(flow, rng, budget):
-        choices = search(flow, rng, budget)
-        budgets.append((budget, choices is not None))
-        return choices
 
-    monkeypatch.setattr(determinize, "_search", spy)
-    state = _deal(*_DEAL).apply_action(DRAW_BLIND).apply_action(ISLANDS.index("JOJO"))
-    sample = state.resample_from_infostate(1, random.Random(0))
-    assert sample.information_state_key(1) == state.information_state_key(1)
-    assert budgets[-1] == (determinize._FALLBACK_BUDGET, True)
-    normal = budgets[:-1]
-    assert normal and not any(found for _, found in normal)
+@pytest.mark.parametrize("flow", [_MIXED, _TWO_DISCARDS], ids=["mixed", "two_discards"])
+def test_sampler_matches_the_exact_posterior_on_a_small_deck(flow):
+    expected = _brute_force(flow)
+    assert len(expected) > 1
+    assert determinize._posterior(flow) == expected
+
+
+def test_sampler_matches_the_exact_posterior_on_a_real_opening():
+    # The opponent plays a card openly and takes one face-up; the viewer plays.
+    state = _play_random(game_seed=2, plies=3)
+    flow = _flow_of(state, viewer=1)
+    expected = _brute_force(flow)
+    assert len(expected) > 1
+    assert determinize._posterior(flow) == expected
+
+
+def test_seen_draws_weigh_the_opponents_deal():
+    # Issue #32: with six distinct islands visible to seat 1 after the deal,
+    # seat 0's first card is a given visible island with probability 1/18
+    # (one copy left to be seen, against two of an unseen island), not the
+    # prior 1/12.
+    posterior = determinize._posterior(_flow_of(_deal(*_DEAL), viewer=1))
+    for island in ("DUDA", "GOLA"):
+        marginal = sum(p for choices, p in posterior.items() if choices[0] == island)
+        assert marginal == Fraction(1, 18)
 
 
 def test_hidden_information_actually_varies_across_samples():

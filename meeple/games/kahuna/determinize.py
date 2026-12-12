@@ -1,53 +1,51 @@
 """ISMCTS determinization for Kahuna (`KahunaState.resample_from_infostate`):
-sample a full state consistent with everything a viewer has observed, by
-replaying the state's public action log from a fresh initial state with the
-hidden parts re-sampled.
+sample a full state from the exact posterior over the worlds consistent with
+everything a viewer has observed, by replaying the state's public action log
+from a fresh initial state with the hidden identities re-sampled.
 
-What the viewer's masked log hides is the identity behind exactly two kinds
-of event: the opponent's blind draws (including their initial deal) and the
-opponent's face-down discards. Those identities are tightly constrained —
-the opponent's *open* plays prove they held specific cards at specific
-times, every forced observed outcome needs its card in the pile at that
-moment, and each reshuffle rebuilds the pile from exactly what was
-discarded since the previous one — so independent guessing almost never
-produces a consistent world. Instead:
+The viewer's masked log hides the identity behind two kinds of event: the
+opponent's blind draws (including their initial deal) and the opponent's
+face-down discards. The generative model the viewer conditions on: every
+chance draw takes a uniformly random card from the pile, every opponent
+face-down discard takes a uniformly random card from the opponent's hand,
+and every other opponent action is taken as given (no opponent model), so
+an open play only requires its card to be in hand. A world's weight is the
+product, over every draw, seen or hidden, of the pile's count of the drawn
+island at that moment, times the product, over hidden discards, of the
+hand's count of the discarded island; pile and hand sizes are the same in
+every world, so the denominators cancel. Seen draws carry weight too: a
+visible card is likelier to have been left in the pile by the opponent's
+earlier draws when more of its copies were there.
 
-1. `_compile` flattens the masked log into the viewer's-eye card flow: ops
-   that move known identities (observed deals and draws, face-up takes,
-   open plays, the viewer's own face-down discards, reshuffles) and the
-   two *decision* ops for the opponent's hidden identities.
-2. `_search` runs a randomized depth-first search over the decisions in
-   chronological order, simulating the pile, the opponent's hand, and the
-   discard accumulator as multisets. A branch dies when a forced outcome
-   is missing from the pile, an open play exceeds the hypothetical hand,
-   or the pile isn't empty at a reshuffle (scoring only triggers on
-   depletion, which is what makes each epoch's draws exhaust its pile). A
-   per-epoch balance ledger — observed + hidden draws vs. pile contents,
-   where a hidden discard in epoch e "returns" into epoch e+1's pile —
-   prunes doomed branches early instead of deep, and a look-ahead
-   (`covers_spends`) drops choices that would starve the opponent's later
-   open plays. Candidate identities are tried in a copies-weighted random
-   order, so the first solution found is a plausible (if not exactly
-   posterior-weighted) sample.
-3. `_apply` re-applies the whole log through the real engine with every
-   hidden identity forced to its chosen value; `apply_action`'s legality
-   checks backstop the whole construction.
+1. `_compile` flattens the masked log into the viewer's-eye card flow:
+   ops that move known identities and the two decision ops for the
+   opponent's hidden identities.
+2. `_prepare` filters forward. The viewer always knows the multiset U of
+   cards outside its visible zones (pile + opponent hand + opponent's
+   face-down discards since the last reshuffle), so the hidden state is
+   just (opponent hand H, those discards X), with pile = U - H - X. Walking
+   the ops, it keeps every reachable state's total prefix weight: seen
+   draws multiply by the pile count (dropping states without the card),
+   decisions branch with their weights, open plays drop hands without the
+   card, and a reshuffle folds X and the open discards into the new pile.
+   The pass depends only on (log, viewer), so it is cached for ISMCTS,
+   which resamples many times from one root.
+3. `_sample` samples backward: a final state in proportion to its weight,
+   then, op by op, the predecessor in proportion to its forward weight times
+   the transition weight, which reads off each hidden identity.
+4. `_apply` re-applies the whole log through the real engine with every
+   hidden identity forced to its sampled value; `apply_action`'s legality
+   checks backstop the construction.
 
-The support is exactly the worlds consistent with
-`information_state_key(viewer)`, including the interleaving constraints
-the log carries, and the sample is internally consistent: its zones are
-derived from its own replayed log. World *weights* approximate the exact
-posterior rather than equalling it (the search takes the first completable
-branch of a shuffled tree); sampling the exact posterior under the log's
-constraints has no cheap closed form. Opponent decisions are deliberately
-not modeled at all — belief-weighted determinization belongs in `ai/`,
-layered over this sampler (see the `State.resample_from_infostate`
-contract).
+Opponent decisions are deliberately not modeled — belief-weighted
+determinization belongs in `ai/`, layered over this sampler (see the
+`State.resample_from_infostate` contract).
 """
 
 import random
 from collections import Counter
 from dataclasses import dataclass
+from fractions import Fraction
 
 from meeple.framework.game import CHANCE, Action
 from meeple.games.kahuna.engine import (
@@ -68,36 +66,30 @@ from meeple.games.kahuna.engine import (
 )
 from meeple.games.kahuna.graph import ISLANDS
 
-_MAX_ATTEMPTS = 20
-_SEARCH_BUDGET = 20_000  # candidate applications per attempt; restarts reshuffle
-# The budget of one last search after `_MAX_ATTEMPTS` failures, so that a
-# rare hard position costs time rather than the game.
-_FALLBACK_BUDGET = 10_000_000
+_NUM_ISLANDS = len(ISLANDS)
+_ISLAND_INDEX = {island: index for index, island in enumerate(ISLANDS)}
+_EMPTY = (0,) * _NUM_ISLANDS
 
 
 def resample_from_infostate(state: KahunaState, viewer: int, rng: random.Random) -> KahunaState:
-    entries: list[_LogNode] = []
-    node = state.log
-    while node is not None:
-        entries.append(node)
-        node = node.parent
-    entries.reverse()
+    global _cached
+    if _cached is None or _cached[0] is not state.log or _cached[1] != viewer:
+        entries: list[_LogNode] = []
+        node = state.log
+        while node is not None:
+            entries.append(node)
+            node = node.parent
+        entries.reverse()
+        _cached = (state.log, viewer, entries, _prepare(_compile(entries, viewer), 1.0))
+    _, _, entries, prepared = _cached
+    draw_choices, discard_choices = _sample(prepared, rng)
+    return _apply(entries, viewer, draw_choices, discard_choices)
 
-    flow = _compile(entries, viewer)
-    for attempt in range(_MAX_ATTEMPTS + 1):
-        budget = _SEARCH_BUDGET if attempt < _MAX_ATTEMPTS else _FALLBACK_BUDGET
-        choices = _search(flow, rng, budget)
-        if choices is None:
-            continue
-        sample = _apply(entries, viewer, *choices)
-        if sample is not None:
-            return sample
-    # The true world is always reachable, so exhausting the attempts and the
-    # fallback search is statistically impossible short of a bug above.
-    raise RuntimeError(
-        f"no world consistent with the log found in {_MAX_ATTEMPTS} attempts "
-        f"and a search of {_FALLBACK_BUDGET} steps"
-    )
+
+# The last (log, viewer, entries, prepared pass), so repeated resampling
+# from one ISMCTS root filters only once. Holding the log node itself
+# makes the identity check safe: the node can't be freed and reused.
+_cached: tuple | None = None
 
 
 def _spent_cards(action: Action) -> tuple[str, ...]:
@@ -116,34 +108,27 @@ def _spent_cards(action: Action) -> tuple[str, ...]:
 
 
 # One op per card movement the viewer can reason about, in log order:
-#   ("draw_seen", island, epoch)    observed deal/draw: pile -> a visible zone
-#   ("draw_hidden", epoch)          DECISION: pile -> opponent hand
+#   ("draw_seen", island)           observed deal/draw: pile -> a visible zone
+#   ("draw_hidden",)                DECISION: pile -> opponent hand
 #   ("gain", island)                witnessed face-up take -> opponent hand
 #   ("spend", cards)                opponent's open play: hand -> discards
 #   ("shed", cards)                 viewer's open play / face-down discard -> discards
-#   ("discard_hidden", index, epoch)  DECISION: opponent hand -> hidden discards
-#   ("reshuffle",)                  discards become the new pile (pile must be empty)
+#   ("discard_hidden", index)       DECISION: opponent hand -> hidden discards
+#                                   (index: the log entry's)
+#   ("reshuffle",)                  all discards become the new (empty) pile
 _Op = tuple
 
 
 @dataclass
 class _Flow:
     ops: list[_Op]
-    num_epochs: int
-    # Per-epoch balance constants: observed draws (left side) and known
-    # pile contents (right side: the deck for epoch 0, known returns
-    # after); decisions add to the live sides during the search.
-    observed: list[Counter]
-    known_pile: list[Counter]
+    deck: Counter  # the initial pile
 
 
 def _compile(entries: list[_LogNode], viewer: int) -> _Flow:
     face_up: list[str | None] = [None] * NUM_FACEUP_SLOTS
     ops: list[_Op] = []
-    epoch = 0
     previous_was_reshuffle = False
-    observed = [Counter()]
-    known_pile = [Counter(DECK)]
 
     for index, entry in enumerate(entries):
         if entry.actor == CHANCE:
@@ -152,20 +137,16 @@ def _compile(entries: list[_LogNode], viewer: int) -> _Flow:
             if destination.startswith("reshuffle:"):
                 destination = destination.removeprefix("reshuffle:")
                 if not previous_was_reshuffle:
-                    epoch += 1
-                    observed.append(Counter())
-                    known_pile.append(Counter())
                     ops.append(("reshuffle",))
                 previous_was_reshuffle = True
             else:
                 previous_was_reshuffle = False
             if destination == f"hand{1 - viewer}":
-                ops.append(("draw_hidden", epoch))
+                ops.append(("draw_hidden",))
             else:
                 if destination.startswith("faceup"):
                     face_up[int(destination[len("faceup") :])] = card
-                ops.append(("draw_seen", card, epoch))
-                observed[epoch][card] += 1
+                ops.append(("draw_seen", card))
             continue
         previous_was_reshuffle = False
         action = entry.action
@@ -180,225 +161,182 @@ def _compile(entries: list[_LogNode], viewer: int) -> _Flow:
             if entry.actor == viewer:
                 ops.append(("shed", (ISLANDS[action - DISCARD_BASE],)))
             else:
-                ops.append(("discard_hidden", index, epoch))
+                ops.append(("discard_hidden", index))
         else:
             cards = _spent_cards(action)
             ops.append(("spend", cards) if entry.actor != viewer else ("shed", cards))
+    return _Flow(ops, Counter(DECK))
 
-    # Openly-discarded cards (both players' plays, the viewer's face-down
-    # discards) return into the *next* epoch's pile.
-    epoch = 0
-    for op in ops:
-        if op[0] == "reshuffle":
-            epoch += 1
-        elif op[0] in ("spend", "shed") and epoch + 1 < len(known_pile):
+
+# A hidden state: (opponent hand, opponent's face-down discards since the
+# last reshuffle), each a tuple of per-island counts.
+_State = tuple[tuple[int, ...], tuple[int, ...]]
+
+
+def _shifted(counts: tuple[int, ...], island: int, delta: int) -> tuple[int, ...]:
+    return counts[:island] + (counts[island] + delta,) + counts[island + 1 :]
+
+
+@dataclass
+class _Prepared:
+    ops: list[_Op]
+    unknown: list[tuple[int, ...]]  # U before each op
+    before: dict[int, dict[_State, float]]  # forward table before each decision op
+    final: dict[_State, float]
+
+
+def _prepare(flow: _Flow, one) -> _Prepared:
+    """Forward filtering. `one` sets the weight type: 1.0 for sampling,
+    `Fraction(1)` for exact probabilities."""
+    unknown = [flow.deck[island] for island in ISLANDS]
+    open_discards = [0] * _NUM_ISLANDS  # since the last reshuffle
+    table: dict[_State, float] = {(_EMPTY, _EMPTY): one}
+    unknown_before: list[tuple[int, ...]] = []
+    before: dict[int, dict[_State, float]] = {}
+    for position, op in enumerate(flow.ops):
+        unknown_before.append(tuple(unknown))
+        kind = op[0]
+        following: dict[_State, float] = {}
+        if kind == "draw_seen":
+            island = _ISLAND_INDEX[op[1]]
+            for (hand, hidden), weight in table.items():
+                count = unknown[island] - hand[island] - hidden[island]
+                if count:
+                    following[hand, hidden] = weight * count
+            unknown[island] -= 1
+        elif kind == "gain":
+            island = _ISLAND_INDEX[op[1]]
+            for (hand, hidden), weight in table.items():
+                following[_shifted(hand, island, 1), hidden] = weight
+            unknown[island] += 1
+        elif kind == "spend":
+            for (hand, hidden), weight in table.items():
+                for card in op[1]:
+                    island = _ISLAND_INDEX[card]
+                    if not hand[island]:
+                        break
+                    hand = _shifted(hand, island, -1)
+                else:
+                    following[hand, hidden] = weight
             for card in op[1]:
-                known_pile[epoch + 1][card] += 1
-    return _Flow(ops, epoch + 1, observed, known_pile)
+                unknown[_ISLAND_INDEX[card]] -= 1
+                open_discards[_ISLAND_INDEX[card]] += 1
+        elif kind == "shed":
+            following = table
+            for card in op[1]:
+                open_discards[_ISLAND_INDEX[card]] += 1
+        elif kind == "reshuffle":
+            # The pile is empty here (scoring triggers on depletion), so
+            # X = U - H and each hand maps to one state.
+            for (hand, _hidden), weight in table.items():
+                following[hand, _EMPTY] = weight
+            for island in range(_NUM_ISLANDS):
+                unknown[island] += open_discards[island]
+                open_discards[island] = 0
+        elif kind == "draw_hidden":
+            before[position] = table
+            for (hand, hidden), weight in table.items():
+                for island in range(_NUM_ISLANDS):
+                    count = unknown[island] - hand[island] - hidden[island]
+                    if count:
+                        key = (_shifted(hand, island, 1), hidden)
+                        following[key] = following.get(key, 0) + weight * count
+        else:  # discard_hidden
+            before[position] = table
+            for (hand, hidden), weight in table.items():
+                for island in range(_NUM_ISLANDS):
+                    if hand[island]:
+                        key = (_shifted(hand, island, -1), _shifted(hidden, island, 1))
+                        following[key] = following.get(key, 0) + weight * hand[island]
+        if kind in ("draw_seen", "draw_hidden", "discard_hidden"):
+            total = sum(following.values())
+            following = {key: weight / total for key, weight in following.items()}
+        table = following
+    return _Prepared(flow.ops, unknown_before, before, table)
 
 
-def _search(
-    flow: _Flow, rng: random.Random, budget: int
-) -> tuple[list[str], dict[int, str]] | None:
-    """Choose an island for every hidden draw and hidden discard such that
-    the whole flow simulates cleanly. Returns the draw identities in op
-    order and the discard identities by log-entry index."""
-    pile = Counter(DECK)
-    hand: Counter = Counter()
-    discards: Counter = Counter()
-    lhs = [Counter(observed) for observed in flow.observed]
-    rhs = [Counter(known) for known in flow.known_pile]
-    pending_draws = [0] * flow.num_epochs  # decision potentials, by epoch
-    pending_returns = [0] * flow.num_epochs
-    for op in flow.ops:
-        if op[0] == "draw_hidden":
-            pending_draws[op[1]] += 1
-        elif op[0] == "discard_hidden" and op[2] + 1 < flow.num_epochs:
-            pending_returns[op[2] + 1] += 1
+def _predecessors(
+    prepared: _Prepared, position: int, state: _State
+) -> list[tuple[str | None, _State, float]]:
+    """The (hidden identity or None, state before, weight) of every way into
+    `state` at op `position`; weights are proportional to the posterior."""
+    op, unknown = prepared.ops[position], prepared.unknown[position]
+    kind = op[0]
+    hand, hidden = state
+    if kind == "gain":
+        return [(None, (_shifted(hand, _ISLAND_INDEX[op[1]], -1), hidden), 1)]
+    if kind == "spend":
+        for card in op[1]:
+            hand = _shifted(hand, _ISLAND_INDEX[card], 1)
+        return [(None, (hand, hidden), 1)]
+    if kind == "reshuffle":
+        return [(None, (hand, tuple(u - h for u, h in zip(unknown, hand, strict=True))), 1)]
+    if kind not in ("draw_hidden", "discard_hidden"):
+        return [(None, state, 1)]
+    table = prepared.before[position]
+    options = []
+    for island in range(_NUM_ISLANDS):
+        if kind == "draw_hidden" and hand[island]:
+            previous = (_shifted(hand, island, -1), hidden)
+            count = unknown[island] - previous[0][island] - hidden[island]
+        elif kind == "discard_hidden" and hidden[island]:
+            previous = (_shifted(hand, island, 1), _shifted(hidden, island, -1))
+            count = previous[0][island]
+        else:
+            continue
+        weight = table.get(previous, 0)
+        if weight:
+            options.append((ISLANDS[island], previous, weight * count))
+    return options
 
-    def balanced(epoch: int) -> bool:
-        # Necessary for the pending decisions to complete this epoch's
-        # balance; the final epoch never fully drains, so only draws
-        # exceeding the possible pile invalidate it there.
-        for island in ISLANDS:
-            drawn, in_pile = lhs[epoch][island], rhs[epoch][island]
-            if drawn > in_pile + pending_returns[epoch]:
-                return False
-            if epoch < flow.num_epochs - 1 and in_pile > drawn + pending_draws[epoch]:
-                return False
-        return True
 
-    if not all(balanced(epoch) for epoch in range(flow.num_epochs)):
-        return None
+def _pick(options: list, rng: random.Random):
+    """An option's last element is its weight."""
+    threshold = rng.random() * sum(option[-1] for option in options)
+    for option in options[:-1]:
+        threshold -= option[-1]
+        if threshold < 0:
+            return option
+    return options[-1]
+
+
+def _sample(prepared: _Prepared, rng: random.Random) -> tuple[list[str], dict[int, str]]:
+    """Backward sampling. Returns the hidden draw identities in op order
+    and the hidden discard identities by log-entry index."""
+    state, _ = _pick(list(prepared.final.items()), rng)
     draw_choices: list[str] = []
     discard_choices: dict[int, str] = {}
+    for position in reversed(range(len(prepared.ops))):
+        island, state, _ = _pick(_predecessors(prepared, position, state), rng)
+        op = prepared.ops[position]
+        if op[0] == "draw_hidden":
+            draw_choices.append(island)
+        elif op[0] == "discard_hidden":
+            discard_choices[op[1]] = island
+    draw_choices.reverse()
+    return draw_choices, discard_choices
 
-    def candidates(zone: Counter) -> list[str]:
-        # Distinct islands in a copies-weighted random order.
-        instances = list(zone.elements())
-        rng.shuffle(instances)
-        return list(dict.fromkeys(instances))
 
-    def covers_spends(start: int, draw: bool) -> set[str]:
-        """The islands whose move into (`draw`, a hidden draw) or out of (a
-        hidden discard) the opponent's hand keeps the opponent's later open
-        plays coverable. Before each play from `start` on, let an island's
-        shortfall be the copies the plays so far need beyond the hand and
-        the witnessed gains. The shortfalls together must not outnumber the
-        hidden draws in between, and until the next reshuffle each must fit
-        in that island's pile minus the copies seen drawn meanwhile. Later
-        hidden discards and later epochs' piles are left out, so this never
-        rejects a feasible choice. Without it, a choice that starves a later
-        play is found out only at that play, and the search can spend its
-        whole budget below the mistake."""
-        allowed = set(ISLANDS)
-        # net: plays minus gains since `start`; peak: its running maximum,
-        # so the shortfall is max(0, peak - hand); missing: their sum.
-        net: Counter = Counter()
-        peak: Counter = Counter()
-        seen: Counter = Counter()
-        same_epoch = True
-        missing = draws = 0
-        for op in flow.ops[start:]:
-            kind = op[0]
-            if kind == "draw_hidden":
-                draws += 1
-            elif kind == "draw_seen":
-                seen[op[1]] += 1
-            elif kind == "reshuffle":
-                same_epoch = False
-            elif kind == "gain":
-                net[op[1]] -= 1
-            elif kind == "spend":
-                for card in op[1]:
-                    net[card] += 1
-                    if net[card] > peak[card]:
-                        peak[card] = net[card]
-                        if peak[card] > hand[card]:
-                            missing += 1
-                    if same_epoch:
-                        # A draw of the card lowers both sides by one; a
-                        # discard of it deepens a shortfall where peak >=
-                        # hand and leaves the pile alone.
-                        supply = pile[card] - seen[card]
-                        short = max(0, peak[card] - hand[card])
-                        if short > supply:
-                            return set()
-                        if not draw and peak[card] >= hand[card] and short + 1 > supply:
-                            allowed.discard(card)
-                # A draw of island i lowers `missing` by one where peak > hand;
-                # a discard raises it where peak >= hand.
-                slack = draws - missing
-                tight = -1 if draw else 0
-                if slack < tight:
-                    return set()
-                if slack == tight:
-                    allowed = {
-                        i for i in allowed if (peak[i] > hand[i] if draw else peak[i] < hand[i])
-                    }
-                if not allowed:
-                    return allowed
-        return allowed
+def _posterior(flow: _Flow) -> dict[tuple[str, ...], Fraction]:
+    """The exact probability `_sample` gives each assignment of hidden
+    identities (one island per decision op, in op order); for tests."""
+    prepared = _prepare(flow, Fraction(1))
+    result: dict[tuple[str, ...], Fraction] = {}
 
-    def run(position: int) -> bool:
-        nonlocal budget
-        undo: list[_Op] = []
+    def walk(position: int, state: _State, probability: Fraction, suffix: tuple) -> None:
+        if position < 0:
+            result[suffix] = result.get(suffix, 0) + probability
+            return
+        options = _predecessors(prepared, position, state)
+        total = sum(weight for _, _, weight in options)
+        for island, previous, weight in options:
+            prefix = (island,) if island is not None else ()
+            walk(position - 1, previous, probability * weight / total, prefix + suffix)
 
-        def fail() -> bool:
-            for op in reversed(undo):
-                if op[0] == "reshuffle":
-                    pile.clear()
-                    pile.update(op[1])
-                    discards.clear()
-                    discards.update(op[2])
-                else:
-                    op[1][op[2]] -= op[3]
-            return False
-
-        while position < len(flow.ops):
-            op = flow.ops[position]
-            kind = op[0]
-            if kind == "draw_seen":
-                island = op[1]
-                if pile[island] == 0:
-                    return fail()
-                # Already counted in the ledger's observed prefill.
-                pile[island] -= 1
-                undo.append(("", pile, island, -1))
-            elif kind == "gain":
-                hand[op[1]] += 1
-                undo.append(("", hand, op[1], 1))
-            elif kind in ("spend", "shed"):
-                for card in op[1]:
-                    if kind == "spend":
-                        if hand[card] == 0:
-                            return fail()
-                        hand[card] -= 1
-                        undo.append(("", hand, card, -1))
-                    discards[card] += 1
-                    undo.append(("", discards, card, 1))
-            elif kind == "reshuffle":
-                if any(count > 0 for count in pile.values()):
-                    return fail()
-                undo.append(("reshuffle", dict(pile), dict(discards)))
-                pile.clear()
-                pile.update(discards)
-                discards.clear()
-            else:  # a decision: draw_hidden or discard_hidden
-                if kind == "draw_hidden":
-                    epoch, return_epoch = op[1], None
-                    zone = pile
-                else:
-                    epoch = op[2] + 1 if op[2] + 1 < flow.num_epochs else None
-                    return_epoch = epoch
-                    zone = hand
-                if return_epoch is not None:
-                    pending_returns[return_epoch] -= 1
-                elif kind == "draw_hidden":
-                    pending_draws[epoch] -= 1
-                allowed = covers_spends(position + 1, kind == "draw_hidden")
-                for island in candidates(zone):
-                    if island not in allowed:
-                        continue
-                    if budget <= 0:
-                        break
-                    budget -= 1
-                    zone[island] -= 1
-                    checked = []
-                    if kind == "draw_hidden":
-                        hand[island] += 1
-                        lhs[epoch][island] += 1
-                        checked.append(epoch)
-                        draw_choices.append(island)
-                    else:
-                        discards[island] += 1
-                        if return_epoch is not None:
-                            rhs[return_epoch][island] += 1
-                            checked.append(return_epoch)
-                        discard_choices[op[1]] = island
-                    if all(balanced(e) for e in checked) and run(position + 1):
-                        return True
-                    zone[island] += 1
-                    if kind == "draw_hidden":
-                        hand[island] -= 1
-                        lhs[epoch][island] -= 1
-                        draw_choices.pop()
-                    else:
-                        discards[island] -= 1
-                        if return_epoch is not None:
-                            rhs[return_epoch][island] -= 1
-                        del discard_choices[op[1]]
-                if return_epoch is not None:
-                    pending_returns[return_epoch] += 1
-                elif kind == "draw_hidden":
-                    pending_draws[epoch] += 1
-                return fail()
-            position += 1
-        return True
-
-    if run(0):
-        return draw_choices, discard_choices
-    return None
+    total = sum(prepared.final.values())
+    for state, weight in prepared.final.items():
+        walk(len(flow.ops) - 1, state, weight / total, ())
+    return result
 
 
 def _apply(
@@ -406,7 +344,10 @@ def _apply(
     viewer: int,
     draw_choices: list[str],
     discard_choices: dict[int, str],
-) -> KahunaState | None:
+) -> KahunaState:
+    """Replays the log with the hidden identities forced; the engine's
+    legality checks raise `ValueError` on any sampler bug rather than
+    letting a wrong world through."""
     state = KahunaGame().new_initial_state()
     draw_iter = iter(draw_choices)
     for index, entry in enumerate(entries):
@@ -419,12 +360,5 @@ def _apply(
             action = DISCARD_BASE + ISLANDS.index(discard_choices[index])
         else:
             action = entry.action
-        try:
-            state = state.apply_action(action)
-        except ValueError:
-            # By construction this shouldn't fire — the search simulated
-            # every constraint the engine checks — but a sampler bug must
-            # surface as a RuntimeError upstream, never as a silently
-            # wrong world.
-            return None
+        state = state.apply_action(action)
     return state
