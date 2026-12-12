@@ -297,6 +297,51 @@ hidden information causes the plateau.
   they fail to gain. The evaluation (leaf, rollouts, MAST) or the chance
   branching that keeps the tree shallow limits strength past 20,000.
 
+### Value net leaf
+
+`leaf=nn` scores the end of each rollout with a small MLP (`lab/nn_data.py`,
+`lab/nn_train.py`, Rust forward pass in `lab/kahuna_rs/src/nn.rs`). Its 183
+inputs are the raw state from the mover's view (bridge owners, control, both
+hands, face-up row, round and points); the target is the final result for
+the player to move. Training data: every state with a player to move in the
+`rs-*`, `p2-*` and `scale-*` logs plus 30,000 self-play games at 2,000
+iterations, c=1, and 5,000 at 20,000, c=2 (`lab/selfplay/nn-*-selfplay.jsonl`),
+4.59 million positions from 41,330 games, a quarter of the games held out.
+
+| Leaf | Validation log-loss | Accuracy |
+|---|---|---|
+| constant | 0.693 | 0.504 |
+| linear (`value.py`) | 0.440 | 0.771 |
+| net 64x64 (dropout 0.6) | 0.424 | 0.782 |
+| net 128x128 (dropout 0.1, lr 1e-3) | 0.422 | 0.782 |
+
+`lab/nn/leaf.bin` is the 128x128 net (`leaf-v1-128.bin`); `leaf-v0.bin` is
+the first 64x64 net, trained on the logs alone (0.426 on its own split, no
+better than the linear leaf). Games, 200 each; the 2,000-iteration rows ran
+on the Mac, the rest on the server:
+
+| A | B | A W-L-D | A score (95% CI) | s/decision A, B |
+|---|---|---|---|---|
+| 2k, net v0 | 2k | 108-92-0 | 0.54 (0.47-0.61) | 0.007, 0.005 |
+| 2k, net v0, no rollout | 2k | 9-191-0 | 0.045 (0.02-0.08) | 0.004, 0.005 |
+| 2k, linear, no rollout | 2k | 13-186-1 | 0.068 (0.04-0.11) | 0.002, 0.005 |
+| 20k, c=2, net 64 | 20k, c=2 | 106-94-0 | 0.53 (0.46-0.60) | 0.087, 0.058 |
+| 20k, c=2, net 128 | 20k, c=2 | 124-76-0 | 0.62 (0.55-0.68) | 0.110, 0.058 |
+| 20k, c=2, net 128 (seed 121) | 20k, c=2 | 122-78-0 | 0.61 (0.54-0.68) | 0.109, 0.058 |
+| 200k, c=4, net 128 | 20k, c=2, net 128 | 109-90-1 | 0.55 (0.48-0.62) | 1.21, 0.11 |
+
+- The 128x128 net beats the linear leaf at equal iterations, 246-154 over
+  400 games (0.615). It doubles the time per decision, but more time does
+  not help the linear leaf past 20,000 iterations, so the gain comes from
+  the evaluation.
+- With the net, 200,000 iterations no longer lose to 20,000 (0.39 with the
+  linear leaf) but gain little.
+- Without rollouts both leaves lose almost every game: a win predictor at
+  78% accuracy misses short-term tactics that 10 random plies still find.
+- The 64x64 and 128x128 nets differ by 0.001 in log-loss but play
+  differently, so validation log-loss is a weak guide to strength; test in
+  games.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -338,9 +383,9 @@ LLM could later explain search moves in plain words for the tactics work.
 - Python speed: about 5k iterations/s per core on the Mac mini since the
   engine copy fix (2.5k before); time-budget rows above predate it. The Rust
   search runs about 95 times faster.
-- The fitted leaf is linear in hand-made features and was fit on games of
-  2,000-iteration Python play; pure leaf evaluation still loses badly to
-  10-ply rollouts.
+- The value net predicts the winner of only 78% of positions and is trained
+  on final results alone; pure leaf evaluation, linear or net, still loses
+  badly to 10-ply rollouts.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
   moves are chosen with the root player's knowledge of the determinization
   (strategy fusion / non-locality), so it can over-predict opponent plays.
@@ -363,30 +408,30 @@ LLM could later explain search moves in plain words for the tactics work.
 Priority is playing strength. Tactics wait until the player is strong; strong
 play may have no simple rule.
 
-1. Make more search pay off. Strength stops rising near 20,000 iterations
-   even with c retuned ("Rust scaling and c"), and separate trees do not
-   fix it ("Separate trees"). The search with both hands visible also
-   stops gaining at 20,000 ("Cheat diagnostic"), so improve the evaluation
-   first: steps 2 and 3, then check whether 200,000 iterations gain on
-   20,000 with `cheat=1`, which isolates evaluation from hidden information.
-   How the tree spends its iterations on draw outcomes (chance nodes keyed
-   by destination and island) is the other suspect.
+1. Improve the value net, testing each version in games at 20,000
+   iterations, c=2 against `leaf=nn` v1:
+   - Generate self-play with the net agent and retrain on it (repeat while
+     it gains); the current data comes from linear-leaf play.
+   - Train on search values (the root's win rate) as well as final results,
+     which are noisy; log the root value per decision to do so.
+   - Try a wider net (256x256); 128 beat 64 in games though not in
+     log-loss. Speed up the forward pass (SIMD, f16) if inference cost
+     starts to limit it.
+   - Retune c with the net, and recheck 200,000 against 20,000.
 2. Contextual MAST: key face-up draws by the card's island instead of the
-   slot, then try a key that adds the previous move (an n-gram). Test at
-   20,000 iterations, c=2.
-3. Refit the leaf on Rust self-play at 20,000 iterations, c=2. Before
-   generating it, add the code version and agent spec to each log record,
-   and back up `lab/selfplay/` (gitignored; games run on a time budget
-   cannot be regenerated from their seeds).
-4. Other strength ideas not yet tried: progressive bias from `evaluate` at
-   expansion; opponent-hand inference in determinizations (seeing the
-   hand is worth about 0.63 against the same search) and sampling the
-   root player's hand from the opponent's view for the opponent's tree,
-   which may stop the loss at 200,000.
+   slot, then try a key that adds the previous move (an n-gram).
+3. Hidden information: seeing the opponent's hand is worth about 0.63
+   against the same search ("Cheat diagnostic"). Try opponent-hand
+   inference in determinizations, and sampling the root player's hand from
+   the opponent's view for the opponent's tree.
+4. Other strength ideas not yet tried: progressive bias from the net at
+   expansion.
 5. Keep a fixed benchmark ladder (greedy, `rs` at 2,000 iterations and c=1,
-   `rs` at 20,000 iterations and c=2) to track strength across versions.
-6. A policy/value net trained on the logged games is the longer-term path;
-   the Linux server's GPU fits that, while search itself is CPU-bound.
+   `rs` at 20,000 iterations and c=2, and with `leaf=nn`) to track strength
+   across versions.
+6. A policy head on the value net (move priors for selection and rollouts)
+   is the longer-term path; train it on the server's GPU once the data
+   outgrows the Mac.
 7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
@@ -403,7 +448,8 @@ agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=1.0.
 Phase 3 added the fitted leaf (`lab/value.py`, now the default) and the
 Rust search (`lab/kahuna_rs/`, `rs:` agents). The strongest setting found
 is `rs:iterations=20000,c=2.0` (about 0.05 s per move), and the LAN play
-page runs it. More search does not help past it ("Rust scaling and c"),
-separate trees per player (`mo=1`) do not change that, and a search that
-sees both hands (`cheat=1`) also stops gaining there.
-Next action: better evaluation (steps 2 and 3), measured with `cheat=1`.
+page ran it until the value net. Separate trees (`mo=1`) and seeing both
+hands (`cheat=1`) do not make more search pay off. The value net leaf
+(`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
+over 400 games at about 0.11 s per move, and the play page now runs it.
+Next action: self-play with the net agent and retrain (step 1).
