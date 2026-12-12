@@ -90,6 +90,24 @@ class CheckRustTest(unittest.TestCase):
             self.assertEqual(f.read(), b"old")
         self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin"])
 
+    def test_failed_check_not_published(self):
+        out = os.path.join(self.dir, "net.bin")
+        with open(out, "wb") as f:
+            f.write(b"old")
+        wide, wide_sizes = self.model(512)
+        model, sizes = self.model(8)
+        cases = (
+            ("widths", wide, wide_sizes, nn_train.check_rust),  # Rust rejects the net.
+            ("logit diff", model, sizes, lambda *_: 2 * PARITY),
+        )
+        for error, net, net_sizes, check in cases:
+            with self.subTest(error), mock.patch.object(nn_train, "check_rust", check):
+                with self.assertRaisesRegex(ValueError, error):
+                    publish(net, net_sizes, out, [self.log])
+                with open(out, "rb") as f:
+                    self.assertEqual(f.read(), b"old")
+                self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin"])
+
     def test_overlapping_publishes_keep_their_own_weights(self):
         out = os.path.join(self.dir, "net.bin")
         first, sizes = self.model(8)
