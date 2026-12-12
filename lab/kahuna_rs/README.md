@@ -26,6 +26,10 @@ player to move selects in its own tree and the other tree follows, and the
 root player's tree makes the decision. Every world still holds the root
 player's real hand. Without `mo` the search is unchanged, move for move.
 
+`cheat=1` (for example `rs:iterations=20000,c=2.0,cheat=1`), a diagnostic,
+starts every iteration from the true state, both hands included, in one tree
+whose keys hide nothing; it cannot be combined with `mo`.
+
 ## Build
 
 Needs rustup's toolchain in `~/.cargo/bin`; maturin runs through uvx. From

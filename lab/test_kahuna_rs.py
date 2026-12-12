@@ -53,7 +53,11 @@ class KahunaRsTest(unittest.TestCase):
 
     def test_agent_plays_legal_moves(self):
         games = [_random_game(seed) for seed in range(3)]
-        for spec in ("rs:iterations=200,leaf=fit", "rs:iterations=200,mo=1"):
+        for spec in (
+            "rs:iterations=200,leaf=fit",
+            "rs:iterations=200,mo=1",
+            "rs:iterations=200,cheat=1",
+        ):
             agent = make_agent(spec)
             self.assertIsInstance(agent, RSAgent)
             for i, actions in enumerate(check.positions(games, 5, seed=1)):

@@ -39,6 +39,8 @@ fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
 /// `coef`/`intercept` are `lab/value_weights.json`'s, required for
 /// `leaf="fit"`. `mo=True` searches with one tree per player
 /// (multiple-observer ISMCTS) instead of the root player's single tree.
+/// `cheat=True` searches the true state (both hands) with unmasked keys, as
+/// a diagnostic; it cannot be combined with `mo`.
 #[pyclass(frozen, name = "Searcher")]
 struct PySearcher {
     params: Params,
@@ -50,7 +52,7 @@ impl PySearcher {
     #[pyo3(signature = (
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
-        leaf="heuristic", coef=None, intercept=0.0, mo=false
+        leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -67,6 +69,7 @@ impl PySearcher {
         coef: Option<Vec<f64>>,
         intercept: f64,
         mo: bool,
+        cheat: bool,
     ) -> PyResult<Self> {
         let random_rollout = match rollout {
             "trunc" => false,
@@ -84,6 +87,9 @@ impl PySearcher {
         if resample_every == 0 {
             return Err(err("resample_every must be at least 1".into()));
         }
+        if mo && cheat {
+            return Err(err("mo and cheat cannot be combined".into()));
+        }
         let coef = coefficients(coef)?;
         Ok(PySearcher {
             params: Params {
@@ -100,6 +106,7 @@ impl PySearcher {
                 coef,
                 intercept,
                 mo,
+                cheat,
             },
         })
     }

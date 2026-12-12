@@ -10,6 +10,10 @@
 //! Powley and Whitehouse 2012): one tree per player, each keyed by that
 //! player's observations, walked in lockstep over one determinized world.
 //! The player to move selects in its own tree; the other tree follows.
+//!
+//! With `Params::cheat` (a diagnostic) every iteration starts from the true
+//! state, both hands included, and the single tree is keyed by an
+//! omniscient viewer, so no key is masked.
 
 use std::time::{Duration, Instant};
 
@@ -22,6 +26,8 @@ const CHANCE: i8 = -1;
 const MASKED_DISCARD: u16 = 255;
 const CHANCE_KEY: u16 = 512;
 const MASKED_CARD: u16 = 15;
+/// The viewer that sees everything: its keys are never masked.
+const OMNISCIENT: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Leaf {
@@ -46,6 +52,9 @@ pub struct Params {
     /// Multiple-observer search: one tree per player instead of one tree
     /// keyed by the root player's observations.
     pub mo: bool,
+    /// Search the true state with unmasked keys instead of sampled worlds.
+    /// Not combined with `mo`.
+    pub cheat: bool,
 }
 
 struct Node {
@@ -70,7 +79,7 @@ impl Node {
 
 #[inline]
 fn player_key(actor: u8, action: u8, viewer: u8) -> u16 {
-    if action as u16 >= DISCARD_BASE && actor != viewer {
+    if action as u16 >= DISCARD_BASE && actor != viewer && viewer != OMNISCIENT {
         actor as u16 * 256 + MASKED_DISCARD
     } else {
         actor as u16 * 256 + action as u16
@@ -78,9 +87,9 @@ fn player_key(actor: u8, action: u8, viewer: u8) -> u16 {
 }
 
 /// Samples a chance outcome uniformly over the pile's cards and returns the
-/// observed key of the new log entry for viewers 0 and 1.
+/// observed key of the new log entry for viewers 0, 1 and `OMNISCIENT`.
 #[inline]
-fn sample_chance(s: &mut State, rng: &mut Rng) -> [u16; 2] {
+fn sample_chance(s: &mut State, rng: &mut Rng) -> [u16; 3] {
     let island = s.pile_card(rng.below(s.pile_len as usize));
     let dest = s.pending[0] as u16;
     let reshuffle = s.pending_reason == Reason::Reshuffle;
@@ -88,15 +97,16 @@ fn sample_chance(s: &mut State, rng: &mut Rng) -> [u16; 2] {
     if reshuffle {
         // Reshuffles deal only to the face-up row.
         let key = CHANCE_KEY + (dest + 3) * 16 + island as u16;
-        [key, key]
+        [key; 3]
     } else if dest < 2 {
         // A blind draw: only the drawing player sees the island.
-        let mut keys = [CHANCE_KEY + dest * 16 + MASKED_CARD; 2];
+        let mut keys = [CHANCE_KEY + dest * 16 + MASKED_CARD; 3];
         keys[dest as usize] = CHANCE_KEY + dest * 16 + island as u16;
+        keys[OMNISCIENT as usize] = keys[dest as usize];
         keys
     } else {
         let key = CHANCE_KEY + dest * 16 + island as u16;
-        [key, key]
+        [key; 3]
     }
 }
 
@@ -321,6 +331,8 @@ impl<'a> Searcher<'a> {
     fn iterate(&mut self, world: &State) {
         let me = self.me as usize;
         let mo = self.p.mo;
+        // The viewer whose observations key the single tree.
+        let view = if self.p.cheat { OMNISCIENT } else { self.me } as usize;
         let mut s = world.clone();
         let mut node = [0u32; 2];
         self.paths[0].clear();
@@ -332,7 +344,8 @@ impl<'a> Searcher<'a> {
                 let keys = sample_chance(&mut s, &mut self.rng);
                 for t in 0..2 {
                     if mo || t == me {
-                        let (child, new) = self.follow(t, node[t], keys[t], CHANCE);
+                        let v = if mo { t } else { view };
+                        let (child, new) = self.follow(t, node[t], keys[v], CHANCE);
                         expanded |= new;
                         self.paths[t].push(child);
                         node[t] = child;
@@ -344,7 +357,8 @@ impl<'a> Searcher<'a> {
             // The single tree is keyed by the root player's observations;
             // with `mo` the mover selects in its own tree.
             let t = if mo { mover as usize } else { me };
-            let (action, child, new) = self.select(t, node[t], &s, t as u8);
+            let v = if mo { t } else { view };
+            let (action, child, new) = self.select(t, node[t], &s, v as u8);
             expanded |= new;
             self.paths[t].push(child);
             node[t] = child;
@@ -408,13 +422,19 @@ impl<'a> Searcher<'a> {
             .p
             .seconds
             .map(|s| Instant::now() + Duration::from_secs_f64(s));
-        let flow = compile(entries, me as usize);
+        if self.p.mo && self.p.cheat {
+            return Err("mo and cheat cannot be combined".into());
+        }
+        // With `cheat` every iteration starts from the true state.
+        let flow = (!self.p.cheat).then(|| compile(entries, me as usize));
         let mut scratch = Vec::with_capacity(entries.len());
         let mut world = state.clone();
         let mut i = 0u64;
         while i < self.p.iterations {
-            if i.is_multiple_of(self.p.resample_every) {
-                world = resample(entries, &flow, me as usize, &mut self.rng, &mut scratch)?;
+            if let Some(flow) = &flow {
+                if i.is_multiple_of(self.p.resample_every) {
+                    world = resample(entries, flow, me as usize, &mut self.rng, &mut scratch)?;
+                }
             }
             self.iterate(&world);
             i += 1;
@@ -484,7 +504,7 @@ mod tests {
         }
     }
 
-    fn params(mo: bool) -> Params {
+    fn params(mo: bool, cheat: bool) -> Params {
         Params {
             iterations: 3000,
             seconds: None,
@@ -499,6 +519,7 @@ mod tests {
             coef: [0.0; NUM_FEATURES],
             intercept: 0.0,
             mo,
+            cheat,
         }
     }
 
@@ -506,7 +527,7 @@ mod tests {
     /// blind draws and face-down discards are masked, the owner's are not.
     #[test]
     fn mo_trees_are_keyed_by_their_owner() {
-        let p = params(true);
+        let p = params(true, false);
         let mut seen = [[0u32; 2]; 2];
         for seed in 0..8 {
             let (state, entries) = replay(&random_history(seed, 10 + 6 * seed as usize)).unwrap();
@@ -547,12 +568,49 @@ mod tests {
     /// Without `mo` only the root player's tree is used.
     #[test]
     fn single_tree_leaves_the_other_tree_empty() {
-        let p = params(false);
+        let p = params(false, false);
         let (state, entries) = replay(&random_history(3, 20)).unwrap();
         let mut searcher = Searcher::new(&p, 3);
         searcher.search(&state, &entries).unwrap();
         let me = state.to_move as usize;
         assert!(searcher.trees[me].len() > 1);
         assert_eq!(searcher.trees[1 - me].len(), 1);
+    }
+
+    /// With `cheat` the single tree is unmasked: it holds the real island
+    /// of the opponent's blind draws and no masked discard.
+    #[test]
+    fn cheat_tree_is_unmasked() {
+        let p = params(false, true);
+        let mut opponent_draws = 0;
+        for seed in 0..8 {
+            let (state, entries) = replay(&random_history(seed, 10 + 6 * seed as usize)).unwrap();
+            let mut searcher = Searcher::new(&p, seed);
+            let out = searcher.search(&state, &entries).unwrap();
+            let me = state.to_move as usize;
+            assert!(state.legal_actions().as_slice().contains(&out.action));
+            let visits: u64 = out.root.iter().map(|r| r.1 as u64).sum();
+            assert_eq!(visits, p.iterations);
+            assert_eq!(searcher.trees[1 - me].len(), 1);
+            for node in &searcher.trees[me] {
+                for &(key, _) in &node.children {
+                    if key >= CHANCE_KEY {
+                        let dest = ((key - CHANCE_KEY) / 16) as usize;
+                        assert_ne!(key % 16, MASKED_CARD, "key {key}");
+                        opponent_draws += (dest == 1 - me) as u32;
+                    } else {
+                        assert_ne!(key % 256, MASKED_DISCARD, "key {key}");
+                    }
+                }
+            }
+        }
+        assert!(opponent_draws > 0);
+    }
+
+    #[test]
+    fn cheat_and_mo_are_exclusive() {
+        let p = params(true, true);
+        let (state, entries) = replay(&random_history(3, 20)).unwrap();
+        assert!(Searcher::new(&p, 3).search(&state, &entries).is_err());
     }
 }
