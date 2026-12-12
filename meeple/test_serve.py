@@ -183,6 +183,14 @@ def test_join_assigns_seat_1_then_match_is_full(client):
     assert client.post("/api/matches/join", json={"join_code": "XXXXX"}).status_code == 404
 
 
+def test_a_named_seat_shows_as_the_opponent_name_of_the_other_seat():
+    store = MatchStore()
+    match, _token = store.create("kuhn", seed=1)
+    store.join(match.join_code, name="nn2-search-20k-c2")
+    assert match.envelope(0, include_meta=False)["opponent_name"] == "nn2-search-20k-c2"
+    assert match.envelope(1, include_meta=False)["opponent_name"] is None
+
+
 def test_join_response_keeps_invite_code_while_three_player_match_waits(client):
     game_id = "three-seat-web-stub"
     registry.register(game_id, _ThreeSeatGame)

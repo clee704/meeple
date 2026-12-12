@@ -59,6 +59,9 @@ class Match:
     # One history per seat: entries are pre-masked by `describe_action` at
     # append time, so a viewer's log never holds what they may not see.
     histories: list[list[dict]]
+    # Optional per-seat display names, set by whoever seats a player (e.g. a
+    # bot host naming its agent); None shows as a generic "Opponent".
+    names: list[str | None]
     # entry_versions[i] is the match version at which histories[*][i] was
     # appended (one action = one entry for every seat), so a poller's `since`
     # doubles as its history cursor.
@@ -170,6 +173,10 @@ class Match:
             "turn_count": self.turn_count,
             "elapsed_seconds": self._elapsed_seconds(),
             "turn_elapsed_seconds": self._since(self.turn_started_at),
+            "opponent_name": ", ".join(
+                name for other, name in enumerate(self.names) if other != seat and name
+            )
+            or None,
         }
         if include_meta:
             env["meta"] = self.view.game_meta()
@@ -226,12 +233,13 @@ class MatchStore:
             rng=rng,
             tokens=tokens,
             histories=[[] for _ in range(num_players)],
+            names=[None] * num_players,
         )
         self._matches[match.match_id] = match
         self._by_code[match.join_code] = match.match_id
         return match, token
 
-    def join(self, join_code: str) -> tuple[Match, int, str]:
+    def join(self, join_code: str, name: str | None = None) -> tuple[Match, int, str]:
         match_id = self._by_code.get(join_code.strip().upper())
         if match_id is None:
             raise UnknownMatchError(f"no match with join code {join_code!r}")
@@ -243,6 +251,7 @@ class MatchStore:
         seat = match.tokens.index(None)
         token = secrets.token_urlsafe(16)
         match.tokens[seat] = token
+        match.names[seat] = name
         if None not in match.tokens:
             match.started_at = time.monotonic()  # the clock runs on play, not waiting
             match.turn_started_at = match.started_at

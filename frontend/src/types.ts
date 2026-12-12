@@ -33,6 +33,7 @@ export interface Envelope {
   turn_count: number
   elapsed_seconds: number
   turn_elapsed_seconds: number
+  opponent_name: string | null
   meta?: Record<string, unknown>
 }
 
