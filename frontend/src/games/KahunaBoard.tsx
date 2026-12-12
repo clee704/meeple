@@ -5,30 +5,8 @@ import { playSound } from '../sound'
 import type { HistoryEntry, LegalAction } from '../types'
 import type { GameRendererProps } from './registry'
 import { matchSelection, payOptionsByBridge } from './kahunaSelect'
+import type { KahunaMeta, KahunaObservation } from './kahunaTypes'
 import './kahuna.css'
-
-// Shape of meeple/games/kahuna/view.py's observation/meta payloads (the
-// fields this renderer uses).
-interface KahunaObservation {
-  bridges: (number | null)[]
-  control: Record<string, number | null>
-  hand: string[]
-  opponent_hand_count: number
-  face_up: (string | null)[]
-  pile_count: number
-  discard: string[]
-  my_hidden_discards: string[]
-  opponent_hidden_discard_count: number
-  scores: number[]
-  scoring_count: number
-  round_points: number[][]
-  final_turns_remaining: number | null
-}
-
-interface KahunaMeta {
-  islands: string[]
-  bridges: [string, string][]
-}
 
 // What the board drawing needs — held back while a reveal overlay is up.
 interface BoardSnap {
