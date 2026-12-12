@@ -33,6 +33,7 @@ export interface Envelope {
   turn_count: number
   elapsed_seconds: number
   turn_elapsed_seconds: number
+  opponent_name: string | null
   meta?: Record<string, unknown>
 }
 
@@ -42,6 +43,9 @@ export interface GameInfo {
   // Lobby seat labels indexed by seat (from the game meta); null/absent when
   // the game offers no seat choice.
   seat_names?: string[] | null
+  // Opponents the server can seat against the creator (default first);
+  // empty/absent on a plain server, which offers no choice.
+  opponents?: string[]
 }
 
 // What a browser needs to keep acting as one seat of one match.

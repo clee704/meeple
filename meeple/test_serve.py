@@ -43,6 +43,9 @@ class _ThreeSeatState(State):
     def information_state_key(self, player: int) -> str:
         return f"p{player}"
 
+    def resample_from_infostate(self, player: int, rng: random.Random) -> State:
+        return self
+
 
 class _ThreeSeatGame(Game):
     def new_initial_state(self) -> State:
@@ -180,6 +183,14 @@ def test_join_assigns_seat_1_then_match_is_full(client):
     assert client.post("/api/matches/join", json={"join_code": "XXXXX"}).status_code == 404
 
 
+def test_a_named_seat_shows_as_the_opponent_name_of_the_other_seat():
+    store = MatchStore()
+    match, _token = store.create("kuhn", seed=1)
+    store.join(match.join_code, name="nn2-search-20k-c2")
+    assert match.envelope(0, include_meta=False)["opponent_name"] == "nn2-search-20k-c2"
+    assert match.envelope(1, include_meta=False)["opponent_name"] is None
+
+
 def test_join_response_keeps_invite_code_while_three_player_match_waits(client):
     game_id = "three-seat-web-stub"
     registry.register(game_id, _ThreeSeatGame)
@@ -212,6 +223,38 @@ def test_creator_can_pick_their_seat(client):
     assert _join(client, created["join_code"])["seat"] == 0
     resp = client.post("/api/matches", json={"game_id": "kahuna", "seat": 2})
     assert resp.status_code == 422
+
+
+def test_opponent_choice_reaches_the_store(store):
+    # A plain store offers no opponents, so the lobby shows no choice and any
+    # requested opponent is unknown.
+    client = TestClient(create_app(store, frontend_dist=None))
+    games = {g["game_id"]: g for g in client.get("/api/games").json()}
+    assert games["kahuna"]["opponents"] == []
+    resp = client.post("/api/matches", json={"game_id": "kahuna", "opponent": "x"})
+    assert resp.status_code == 422
+
+    chosen = []
+
+    class _Store(MatchStore):
+        def opponents(self, game_id):
+            return ["a", "b"] if game_id == "kahuna" else []
+
+        def create(self, game_id, seed=None, creator_seat=0, opponent=None):
+            result = super().create(game_id, seed, creator_seat, opponent)
+            chosen.append(opponent)
+            return result
+
+    client = TestClient(create_app(_Store(), frontend_dist=None))
+    games = {g["game_id"]: g for g in client.get("/api/games").json()}
+    assert games["kahuna"]["opponents"] == ["a", "b"]
+    assert games["kuhn"]["opponents"] == []
+    _create(client, game_id="kahuna", opponent="b")
+    _create(client, game_id="kahuna")
+    assert chosen == ["b", None]
+    for game_id, opponent in [("kahuna", "c"), ("kuhn", "a")]:
+        resp = client.post("/api/matches", json={"game_id": game_id, "opponent": opponent})
+        assert resp.status_code == 422
 
 
 def test_history_names_the_faceup_card_taken(client):

@@ -164,16 +164,19 @@ function Hud({
   const activeSeat = env.to_move ?? env.seat
   return (
     <header className="hud">
-      <span
-        className="hud-turn"
-        style={{
-          background: `var(--p${activeSeat})`,
-          color: `var(--p${activeSeat}-ink)`,
-          borderColor: 'var(--ink)',
-        }}
-      >
-        {env.your_turn ? 'Your turn' : "Opponent's turn"} · {turnClock}
-      </span>
+      <div>
+        <span
+          className="hud-turn"
+          style={{
+            background: `var(--p${activeSeat})`,
+            color: `var(--p${activeSeat}-ink)`,
+            borderColor: 'var(--ink)',
+          }}
+        >
+          {env.your_turn ? 'Your turn' : "Opponent's turn"} · {turnClock}
+        </span>
+        {env.opponent_name && <span className="dim"> vs {env.opponent_name}</span>}
+      </div>
       <div className="hud-right">
         {extras && <span className="hud-extras">{extras}</span>}
         {matchClock}

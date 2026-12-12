@@ -19,6 +19,7 @@ function envelope(version: number, overrides: Partial<Envelope> = {}): Envelope 
     turn_count: version,
     elapsed_seconds: 0,
     turn_elapsed_seconds: 0,
+    opponent_name: null,
     ...overrides,
   }
 }
