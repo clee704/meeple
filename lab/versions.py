@@ -53,6 +53,7 @@ COMMITS = [
     "d3b5c81",
     "00d88ab",
     "53901f5",
+    "5921182",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -64,6 +65,7 @@ NETS = {
     "nn2-search": ("leaf-v2-search.bin", "d3b5c81"),
     "nn3-search": ("leaf-v3-search.bin", "00d88ab"),
     "nn4-search": ("leaf-v4-search.bin", "53901f5"),
+    "nn4-search-256": ("leaf-v4-search-256.bin", "5921182"),
 }
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
 OPTION_COMMITS = {"mo": "b6555eb", "cheat": "b0b6559"}  # others: 3b8cd13
