@@ -473,7 +473,7 @@ samples, averages its mean with the move's own. Same settings as above:
 - Island keys make no difference. NST gains about +23 Elo at 3% more time
   per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
   The two gains do not add up.
-- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2660) is the strongest agent and
+- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the strongest agent and
   the play page's default opponent.
 
 ### Elo
@@ -490,20 +490,42 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
-| nn4-search-20k-c2-mast0.25-nst4 | 2660 | 112 |
-| nn4-search-20k-c2-mast0.25 | 2651 | 112 |
-| nn4-search-20k-c2 | 2635 | 109 |
-| nn4-search-256-20k-c2 | 2624 | 112 |
-| nn3-search-20k-c2 | 2622 | 108 |
-| nn2-search-20k-c2 | 2582 | 105 |
-| nn1-20k-c2 | 2537 | 106 |
-| fit-20k-c2 | 2452 | 104 |
-| fit-2k-c1 | 2372 | 99 |
+| nn4-search-20k-c2-mast0.25-nst4 | 2655 | 103 |
+| nn4-search-20k-c2-mast0.25 | 2654 | 107 |
+| nn4-search-20k-c2 | 2638 | 104 |
+| nn3-search-20k-c2 | 2628 | 104 |
+| nn4-search-256-20k-c2 | 2626 | 107 |
+| nn2-search-20k-c2 | 2596 | 103 |
+| nn1-20k-c2 | 2551 | 104 |
+| fit-20k-c2 | 2457 | 103 |
+| fit-2k-c1 | 2371 | 99 |
 | fit-500-c1 | 2175 | 93 |
 | heur-2k-c1 | 2170 | 106 |
 | fit-125-c1 | 1861 | 85 |
 | fit-30-c1 | 1342 | 50 |
 | greedy | 1000 | 0 |
+
+Most ratings rest on chains of single matches, and a chain fits any results
+exactly. To test the chain, `nn4-search-20k-c2-mast0.25-nst4` played four
+agents it had not met on 2026-12-12, 400 games each, with seeds 70 to 73.
+The expected score comes from the ratings before these games:
+
+| Opponent | Expected | Score |
+|---|---:|---:|
+| nn2-search-20k-c2 | 0.612 | 0.546 |
+| nn1-20k-c2 | 0.671 | 0.631 |
+| fit-20k-c2 | 0.769 | 0.776 |
+| fit-2k-c1 | 0.841 | 0.850 |
+
+The chain holds against the fit agents. Against the older nets the agent
+scores less than expected, 2.7 standard errors less against
+`nn2-search-20k-c2`. A likely cause: each net round measured its gain
+against its parent only, and part of that gain does not carry over to older
+nets. The ratings above include these games. Against all games they give a
+chi-squared of 10.8 on 10 degrees of freedom, with no pair more than 2
+standard errors off. `lab.elo` prints this check last, and its degrees of
+freedom count the cycles of played pairs, the only places where games can
+contradict the ratings.
 
 ### Time scaling
 
@@ -594,15 +616,18 @@ play may have no simple rule.
    with six distinct islands visible to the viewer, the opponent's first
    card lands on a given one of them with probability 0.083 (20,000 samples
    in each language) against the correct 1/18 = 0.056. This breaks the
-   `resample_from_infostate` contract in `meeple/framework/game.py`.
+   `resample_from_infostate` contract in `meeple/framework/game.py`
+   (#32).
    Weighting each candidate by its pile count minus the copies the viewer
    sees drawn later in the same reshuffle period makes unconstrained draws
    exact (about 40 lines across Python and Rust); test it against the
    current best before the policy prior.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
-5. Give each new version a name in `lab/versions.py` and enough games
-   against its predecessor to keep it in the Elo table ("Elo").
+5. Give each new version a name in `lab/versions.py`, enough games
+   against its predecessor to keep it in the Elo table, and 400 games
+   against an agent outside its line of parents, such as
+   `nn2-search-20k-c2`, so that a cycle checks its rating ("Elo").
 6. A policy net, the next step: the `nn-*` self-play logs already hold
    root visits per legal action at every searched decision, so a move
    prior can be trained from them on the Mac. Use it first as a prior in
@@ -630,15 +655,15 @@ hands (`cheat=1`) do not make more search pay off. The value net leaf
 (`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
 over 400 games at about 0.11 s per move. Round 2 retrained the net on
 search values from its own self-play; that version, `nn2-search-20k-c2`
-(Elo 2582), beats v1 0.562 over 800 games. Round 3 repeated it:
-`nn3-search-20k-c2` (Elo 2622) beats v2 0.558 over 800 games. Agents are
+(Elo 2596), beats v1 0.562 over 800 games. Round 3 repeated it:
+`nn3-search-20k-c2` (Elo 2628) beats v2 0.558 over 800 games. Agents are
 named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
 page's lobby offers several of them with their Elo. 3858b25 fixed the
 sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
-(`nn4-search-20k-c2`, Elo 2635, now `leaf.bin`). A 256x256 net on the v4
+(`nn4-search-20k-c2`, Elo 2638, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
-gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2660) is the
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the
 strongest agent and the play page's default. Next action: weight the
 samplers' hidden draws by unseen copies (step 3) and test it against the
 current best, then a policy prior trained on the logged root visits
