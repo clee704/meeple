@@ -41,7 +41,7 @@ LEAF_BIN = [
 ]
 # The first commit each part runs at, as an index into COMMITS (history order).
 # A new net, leaf or option needs an entry here.
-COMMITS = ["3b8cd13", "e5d8a59", "b6555eb", "b0b6559", "c53c9dc", "42f93f3", "d3b5c81"]
+COMMITS = ["3b8cd13", "e5d8a59", "b6555eb", "b0b6559", "c53c9dc", "42f93f3", "d3b5c81", "00d88ab"]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
     "nn1": ("leaf-v1-128.bin", "c53c9dc"),
@@ -50,6 +50,7 @@ NETS = {
     "nn2-mix": ("leaf-v2-mix.bin", "d3b5c81"),
     "nn2-result": ("leaf-v2-result.bin", "d3b5c81"),
     "nn2-search": ("leaf-v2-search.bin", "d3b5c81"),
+    "nn3-search": ("leaf-v3-search.bin", "00d88ab"),
 }
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
 OPTION_COMMITS = {"mo": "b6555eb", "cheat": "b0b6559"}  # others: 3b8cd13
