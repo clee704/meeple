@@ -5,7 +5,8 @@ Python engine, determinizer and search. Needs the kahuna_rs wheel:
         python -m lab.check_kahuna_rs {engine,determinize,bench}
 
 `engine` replays every game in lab/selfplay/p2-*.jsonl and scale-*.jsonl in
-both engines and compares the full state after every action. `determinize`
+both engines and compares the full state after every action; it fails on any
+mismatch or when there are no games. `determinize`
 checks that worlds sampled in Rust replay in Python with the viewer's
 observations unchanged, and compares the opponent's hand frequencies with
 Python's sampler. `bench` times both searches on the same positions.
@@ -17,6 +18,7 @@ import glob
 import json
 import math
 import random
+import sys
 import time
 
 import kahuna_rs
@@ -180,6 +182,10 @@ def state_after(actions: list[int]) -> KahunaState:
 
 
 def run_engine(games: list[list[int]]):
+    # Exits nonzero so scripts can rely on the check; the replay logs are
+    # gitignored, so a clean checkout has none to compare.
+    if not games:
+        sys.exit("engine: no games in lab/selfplay/p2-*.jsonl or scale-*.jsonl")
     steps = mismatched = 0
     for index, actions in enumerate(games):
         n, step, fields = check_game(actions)
@@ -188,6 +194,8 @@ def run_engine(games: list[list[int]]):
             mismatched += 1
             print(f"game {index} step {step}: {'; '.join(fields)}")
     print(f"engine: {len(games)} games, {steps} states, {mismatched} games with a mismatch")
+    if mismatched:
+        sys.exit(1)
 
 
 def run_determinize(games: list[list[int]], count: int, samples: int):

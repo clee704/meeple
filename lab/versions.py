@@ -5,13 +5,15 @@
 `greedy` and `random` keep their names. An `rs:` spec is named
 `<leaf>-<iterations>-c<c>` plus its non-default options in a fixed order, e.g.
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
-`mast_island`) are bare tokens. Leaf `heur`, `fit` or a net tag (`nn1`,
-`nn1-64`, `nn2-search`; a `-128` width is dropped). Defaults are those of
-`RSAgent` when the run started. Time budgets (`seconds=`), `ismcts:`, `rules:`
-and `llm:` specs get no name. `spec(name)` is the inverse, with every setting
-explicit, and `commit(name)` the first commit that runs it.
+`mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
+in `NETS` (`nn1`, `nn1-64`, `nn2-search`); any other net file is tagged by its
+`nn=` path. Defaults are those of `RSAgent` when the run started. Time
+budgets (`seconds=`), `ismcts:`, `rules:` and `llm:` specs get no name.
+`spec(name)` is the inverse, with every setting explicit, and `commit(name)`
+the first commit that runs it.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -86,6 +88,8 @@ OPTION_COMMITS = {
     "nst": "a0e7e6d",
 }  # others: 3b8cd13
 
+# Relative `nn=` paths are relative to the repo root, where lab commands run.
+ROOT = Path(__file__).resolve().parent.parent
 MAC_WHEEL = "lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl"
 
 
@@ -105,13 +109,12 @@ def _fmt(value) -> str:
 
 
 def _net_tag(path: str | None, start: str) -> str:
-    stem = Path(path).stem if path else "leaf"
-    if stem == "leaf":
+    # Only the registered files carry a version's tag: another file with the
+    # same name holds other weights, so it keeps its path as a distinct tag.
+    rel = "lab/nn/leaf.bin" if path is None else os.path.relpath(ROOT / path, ROOT)
+    if rel == "lab/nn/leaf.bin":
         return next(tag for until, tag in LEAF_BIN if until is None or start < until)
-    m = re.fullmatch(r"leaf-v(\d+)(?:-(.+))?", stem)
-    if not m:
-        return stem
-    return f"nn{m[1]}" + (f"-{m[2]}" if m[2] not in (None, "128") else "")
+    return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), path)
 
 
 def name(spec: str, start: str) -> str | None:
@@ -185,6 +188,10 @@ def commit(version: str) -> str:
 
 def main():
     for version in sys.argv[1:]:
+        if version in ("greedy", "random"):
+            # Python baselines: no commit to pin and no wheel to build.
+            print(f"{version}\n  run:    python3 -m lab.tournament {version} greedy --games 100\n")
+            continue
         s, c = spec(version), commit(version)
         print(f"""{version}
   spec:   {s}

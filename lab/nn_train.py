@@ -4,9 +4,10 @@ An MLP (ReLU hidden layers, sigmoid output) of the mover's win probability,
 trained with AdamW and dropout on the training games and stopped on validation log-loss.
 Prints validation log-loss and accuracy for a constant (the training mean),
 the linear leaf (`lab/value.py`'s logit) and the net on the same positions,
-writes the weights for `lab/rs_agent.py`, then checks that the Rust forward
-pass agrees with the model. `--target` picks the training label: `result`
-(the final result), `search` (the logged search value, else the result) or
+checks that the Rust forward pass agrees with the model, and only then
+writes the weights for `lab/rs_agent.py`. `--target` picks the training
+label: `result` (the final result), `search` (the logged search value, else
+the result) or
 `mix` (their mean where a search value exists, else the result). Validation
 always scores against the final result, and also reports the logged search
 values themselves on the positions that have them.
@@ -19,6 +20,7 @@ import argparse
 import copy
 import json
 import math
+import os
 import random
 import struct
 import zlib
@@ -30,6 +32,10 @@ from torch import nn
 
 from lab.nn_data import DEFAULT_GLOBS, _games
 from lab.rs_agent import NN_WEIGHTS, load_nn
+from meeple.games.kahuna.engine import KahunaGame
+
+# Largest |torch - Rust| logit accepted; both run in f32.
+PARITY = 1e-3
 
 
 def mlp(sizes: list[int], dropout: float = 0.0) -> nn.Sequential:
@@ -123,7 +129,8 @@ def train(x, y, train_idx, val_idx, sizes, args, label=None):
 
 def check_rust(model, path, globs, count=40) -> float:
     """Max |torch - Rust| logit over the first `count` decision states of
-    validation games, with the weights read back from `path`."""
+    validation games, with the weights read back from `path`. Raises
+    ValueError if Rust rejects the net or there is no state to compare."""
     sizes, weights = load_nn(path)
     worst, seen = 0.0, 0
     model.eval()
@@ -136,16 +143,21 @@ def check_rust(model, path, globs, count=40) -> float:
         with torch.no_grad():
             want = model(torch.from_numpy(x.copy())).squeeze(1).numpy()
         k = 0
-        for i in range(1, len(actions) + 1):
-            try:
-                got = kahuna_rs.nn_logit(actions[:i], sizes, weights)
-            except ValueError:  # chance pending or terminal
+        s = KahunaGame().new_initial_state()
+        for i, action in enumerate(actions, 1):
+            s = s.apply_action(action)
+            # Rows of `x` are the states with a player to move, as here; any
+            # error of Rust's on such a state is the net's, so it propagates.
+            if s.is_terminal() or s.current_player() < 0:
                 continue
+            got = kahuna_rs.nn_logit(actions[:i], sizes, weights)
             worst = max(worst, abs(got - float(want[k])))
             k += 1
             seen += 1
             if seen >= count:
                 return worst
+    if not seen:
+        raise ValueError(f"no validation decision states in {globs} to check the net on")
     return worst
 
 
@@ -214,8 +226,17 @@ def main():
                 *metrics(search[val_idx][sv], yv[sv]), *metrics(net[sv], yv[sv])
             )
         )
-    save_nn(args.out, model, sizes)
-    worst = check_rust(model, args.out, args.globs)
+    # Replace the published net only once Rust loads and agrees with it.
+    staged = f"{args.out}.new"
+    save_nn(staged, model, sizes)
+    try:
+        worst = check_rust(model, staged, args.globs)
+        if worst > PARITY:
+            raise ValueError(f"Rust vs torch max |logit diff| {worst:.2e} > {PARITY}")
+    except ValueError:
+        os.remove(staged)
+        raise
+    os.replace(staged, args.out)
     print(f"wrote {args.out}; Rust vs torch max |logit diff| {worst:.2e}")
     print(json.dumps({k: list(v) for k, v in rows.items()}))
 

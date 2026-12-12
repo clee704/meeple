@@ -10,14 +10,16 @@ A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
 (or null) in `a_name`/`b_name`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
+`--workers 1` plays in this process, as an `ismcts` agent with `trees` > 1
+and `parallel` needs for its own pool.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
 state (chance outcomes included, so the game replays exactly) and, for each
 searched decision, the root's visits and mean reward per legal action. For
 `rs:` agents it adds `values`, [action index, value] per searched decision:
 the chosen root action's mean reward as the mover's win rate in [0, 1]
-(`RSAgent.last_value`). `commit` is `--commit`, else `git rev-parse --short
-HEAD`, else null.
+(`RSAgent.last_value`). Both record `commit`: `--commit`, else `git
+rev-parse --short HEAD`, else null.
 """
 
 import argparse
@@ -38,15 +40,13 @@ from lab.llm import LLMAgent
 from lab.rules import RuleAgent
 from meeple.ai.base import Agent
 from meeple.ai.heuristic import HeuristicAgent
+from meeple.ai.random_agent import RandomAgent
 from meeple.games.kahuna.engine import KahunaGame
 from meeple.games.kahuna.heuristic import evaluate
 
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-
-
-class RandomAgent(Agent):
-    def select_action(self, state, rng):
-        return rng.choice(state.legal_actions())
+# Specs that select an agent with its defaults; anything else bare is a version name.
+BARE_KINDS = ("random", "greedy", "ismcts", "rs", "llm")
 
 
 def _coerce(value: str):
@@ -60,7 +60,7 @@ def _coerce(value: str):
 
 def resolve(spec: str) -> str:
     """The canonical spec of a version name (`lab.versions`); other specs unchanged."""
-    if ":" in spec or spec in ("greedy", "random"):
+    if ":" in spec or spec in BARE_KINDS:
         return spec
     return versions.spec(spec)
 
@@ -190,6 +190,14 @@ def git_commit() -> str | None:
     return out.stdout.strip() or None
 
 
+def _own_pool(spec: str) -> bool:
+    """Whether the agent of `spec` starts its own process pool per search."""
+    if spec.partition(":")[0] != "ismcts":
+        return False
+    agent = make_agent(spec)
+    return agent.trees > 1 and agent.parallel
+
+
 def run(
     spec_a: str,
     spec_b: str,
@@ -200,6 +208,9 @@ def run(
     commit: str | None = None,
 ) -> dict:
     spec_a, spec_b = resolve(spec_a), resolve(spec_b)
+    # Pool workers are daemonic and cannot start the agent's own pool.
+    if workers > 1 and (_own_pool(spec_a) or _own_pool(spec_b)):
+        raise ValueError("an agent with trees>1,parallel=1 needs --workers 1")
     jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
     start = time.time()
     rows = []
@@ -207,16 +218,19 @@ def run(
     if log_path:
         os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
         log = open(log_path, "a")  # noqa: SIM115  (closed below; written as games finish)
+    pool = mp.Pool(workers) if workers > 1 else None
     try:
-        with mp.Pool(workers) as pool:
-            for row in pool.imap_unordered(play_game, jobs, chunksize=1):
-                game = row.pop("game", None)
-                if log and game:
-                    game["commit"] = commit
-                    log.write(json.dumps(game) + "\n")
-                    log.flush()
-                rows.append(row)
+        played = pool.imap_unordered(play_game, jobs, chunksize=1) if pool else map(play_game, jobs)
+        for row in played:
+            game = row.pop("game", None)
+            if log and game:
+                game["commit"] = commit
+                log.write(json.dumps(game) + "\n")
+                log.flush()
+            rows.append(row)
     finally:
+        if pool:
+            pool.terminate()
         if log:
             log.close()
     wall = time.time() - start
@@ -247,6 +261,7 @@ def run(
         "b_sec_per_call": round(sum(r["b_time"] for r in rows) / b_calls, 4),
         "wall_sec": round(wall, 1),
         "workers": workers,
+        "commit": commit,
         "when": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
 
@@ -261,10 +276,10 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--log", default=None, help="append per-game records to this JSONL file")
     ap.add_argument(
-        "--commit", default=None, help="code version for the log (default: git's short HEAD)"
+        "--commit", default=None, help="code version to record (default: git's short HEAD)"
     )
     args = ap.parse_args()
-    commit = args.commit or (git_commit() if args.log else None)
+    commit = args.commit or git_commit()
     out = run(args.a, args.b, args.games, args.seed, args.workers, args.log, commit)
     if args.tag:
         out["tag"] = args.tag
