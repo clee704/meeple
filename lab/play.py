@@ -1,15 +1,16 @@
 """Play Kahuna in the browser against a lab agent.
 
-    uv run --no-project --python 3.14 --with fastapi --with uvicorn \\
+    uv run --no-project --python 3.14 --with fastapi --with uvicorn --with numpy \\
       python -m lab.play [--agent NAME_OR_SPEC ...] [--port 8000] [--host 127.0.0.1]
 
 Serves meeple's web UI from `frontend/dist`. The lobby offers the given agents
 (`lab.versions` names or `lab.tournament` specs; repeat `--agent`, the first is
 the default) as opponents, and every match created there gets the chosen one
-in the other seat, named in the match screen by its version name (or the raw
-spec when it has none). The agent searches in a worker thread on the
-immutable state, and its move is applied back on the event loop, so all store
-mutations stay on one thread as meeple/web/app.py requires.
+in the other seat, named in the lobby and the match screen by its version
+name (or the raw spec when it has none) and its Elo from `lab.elo` at startup.
+The agent searches in a worker thread on the immutable state, and its move is
+applied back on the event loop, so all store mutations stay on one thread as
+meeple/web/app.py requires.
 """
 
 import argparse
@@ -91,12 +92,17 @@ def main() -> None:
     args = ap.parse_args()
 
     import meeple.games  # noqa: F401  registers Kahuna and its web view
+    from lab import elo
 
     started = time.strftime("%Y-%m-%dT%H:%M:%S")
+    ratings = elo.fit(elo.load(sorted(elo.RESULTS.glob("*.jsonl")))[0])
     specs = {}
     for agent in args.agent or DEFAULT_AGENTS:
         make_agent(agent)  # fail on a bad name or spec before serving
-        specs[versions.name(resolve(agent), started) or agent] = agent
+        name = versions.name(resolve(agent), started) or agent
+        if name in ratings:
+            name = f"{name} (Elo {ratings[name][0]:.0f})"
+        specs[name] = agent
     store = BotStore(specs=specs)
     app = create_app(store)
 
@@ -107,7 +113,7 @@ def main() -> None:
         task.cancel()
 
     app.router.lifespan_context = lifespan
-    shown = ", ".join(n if n == s else f"{n} ({s})" for n, s in specs.items())
+    shown = ", ".join(n if n.startswith(s) else f"{n} ({s})" for n, s in specs.items())
     print(f"Opponents {shown}; open http://{args.host}:{args.port}")
     uvicorn.run(app, host=args.host, port=args.port)
 

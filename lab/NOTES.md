@@ -20,10 +20,10 @@ on `sys.path` and stubs `torch` if it is missing.
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
 opponents, by default `nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`,
 `fit-2k-c1` and `greedy`, or the names or specs given by repeated `--agent`,
-first as default; the chosen one takes the other seat and the match screen
-shows its name), and pit the LLM player against it:
+first as default; the chosen one takes the other seat; the lobby and the
+match screen show its name and its Elo as of server start), and pit the LLM player against it:
 
-    uv run --no-project --python 3.14 --with fastapi --with uvicorn \
+    uv run --no-project --python 3.14 --with fastapi --with uvicorn --with numpy \
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
       python -m lab.play --host 0.0.0.0
     python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
