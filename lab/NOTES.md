@@ -62,7 +62,9 @@ decision); `lab/selfplay/` is gitignored because the games replay exactly
 from the seeds with iteration budgets, at the commit in the result line's
 `commit` field when it has one. The sampler fix at 3858b25 changed the
 random stream of `rs:` agents, so `rs:` games from before it replay only at
-an older commit. `lab.tactics` replays the logs and writes the Markdown
+an older commit. f47d1b6 made the evaluator score a terminal tiebreak win
+as a win, which changes greedy's last moves, so greedy games from before it
+also replay only at an older commit. `lab.tactics` replays the logs and writes the Markdown
 report used for `lab/TACTICS.md`.
 
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
@@ -249,7 +251,8 @@ resamples about 1,250 times per decision, so 20 failures in a row happened.
 long search before giving up. That position now fails 0% of attempts, and a
 scan of every position in the 70,172 logged games finds failing attempts in
 one game only, where the long search succeeds. The pruning removes only
-branches that hold no consistent world.
+branches that hold no consistent world. b69bc3d ports the same check and
+long search to the Python sampler.
 
 ### Rust scaling and c
 
@@ -585,7 +588,17 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree.
+   the opponent's view for the opponent's tree. Both samplers also draw the
+   opponent's hidden cards in proportion to the pile at that point, which
+   still holds the cards the viewer sees drawn later: in the opening deal,
+   with six distinct islands visible to the viewer, the opponent's first
+   card lands on a given one of them with probability 0.083 (20,000 samples
+   in each language) against the correct 1/18 = 0.056. This breaks the
+   `resample_from_infostate` contract in `meeple/framework/game.py`.
+   Weighting each candidate by its pile count minus the copies the viewer
+   sees drawn later in the same reshuffle period makes unconstrained draws
+   exact (about 40 lines across Python and Rust); test it against the
+   current best before the policy prior.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py` and enough games
@@ -626,5 +639,7 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
 gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2660) is the
-strongest agent and the play page's default. Next action: a policy prior
-trained on the logged root visits (step 6).
+strongest agent and the play page's default. Next action: weight the
+samplers' hidden draws by unseen copies (step 3) and test it against the
+current best, then a policy prior trained on the logged root visits
+(step 6).
