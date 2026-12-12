@@ -237,19 +237,24 @@ def test_opponent_choice_reaches_the_store(store):
     chosen = []
 
     class _Store(MatchStore):
+        def opponents(self, game_id):
+            return ["a", "b"] if game_id == "kahuna" else []
+
         def create(self, game_id, seed=None, creator_seat=0, opponent=None):
             result = super().create(game_id, seed, creator_seat, opponent)
             chosen.append(opponent)
             return result
 
-    client = TestClient(create_app(_Store(opponents=["a", "b"]), frontend_dist=None))
+    client = TestClient(create_app(_Store(), frontend_dist=None))
     games = {g["game_id"]: g for g in client.get("/api/games").json()}
     assert games["kahuna"]["opponents"] == ["a", "b"]
+    assert games["kuhn"]["opponents"] == []
     _create(client, game_id="kahuna", opponent="b")
     _create(client, game_id="kahuna")
     assert chosen == ["b", None]
-    resp = client.post("/api/matches", json={"game_id": "kahuna", "opponent": "c"})
-    assert resp.status_code == 422
+    for game_id, opponent in [("kahuna", "c"), ("kuhn", "a")]:
+        resp = client.post("/api/matches", json={"game_id": game_id, "opponent": opponent})
+        assert resp.status_code == 422
 
 
 def test_history_names_the_faceup_card_taken(client):

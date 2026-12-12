@@ -5,9 +5,10 @@
 
 Serves meeple's web UI from `frontend/dist`. The lobby offers the given agents
 (`lab.versions` names or `lab.tournament` specs; repeat `--agent`, the first is
-the default) as opponents, and every match created there gets the chosen one
-in the other seat, named in the lobby and the match screen by its version
-name (or the raw spec when it has none) and its Elo from `lab.elo` at startup.
+the default) as Kahuna opponents, and every Kahuna match created there gets
+the chosen one in the other seat, named in the lobby and the match screen by
+its version name (or the raw spec when it has none) and its Elo from `lab.elo`
+at startup.
 The agent searches in a worker thread on the immutable state, and its move is
 applied back on the event loop, so all store mutations stay on one thread as
 meeple/web/app.py requires.
@@ -45,6 +46,10 @@ DEFAULT_AGENTS = [
 ]
 
 
+# The lab agents read Kahuna state, so other games get no bot opponents.
+GAME_ID = "kahuna"
+
+
 @dataclass
 class BotStore(MatchStore):
     # opponent name (shown to the human and offered in the lobby) -> spec
@@ -52,12 +57,14 @@ class BotStore(MatchStore):
     # match_id -> (agent's seat, agent, rng)
     bots: dict[str, tuple[int, Agent, random.Random]] = field(default_factory=dict)
 
-    def __post_init__(self):
-        self.opponents = list(self.specs)
+    def opponents(self, game_id):
+        return list(self.specs) if game_id == GAME_ID else []
 
     def create(self, game_id, seed=None, creator_seat=0, opponent=None):
         match, token = super().create(game_id, seed, creator_seat, opponent)
-        name = opponent or self.opponents[0]
+        if game_id != GAME_ID:
+            return match, token  # a plain match another human joins by code
+        name = opponent or self.opponents(game_id)[0]
         _, seat, _ = self.join(match.join_code, name=name)
         self.bots[match.match_id] = (
             seat,
@@ -74,6 +81,7 @@ async def _play_bots(store: BotStore) -> None:
         for match_id, (seat, agent, rng) in list(store.bots.items()):
             match = store._matches.get(match_id)
             if match is None or match.status != "in_progress":
+                del store.bots[match_id]  # release the agent with its match
                 continue
             if match.state.current_player() != seat:
                 continue
@@ -81,9 +89,9 @@ async def _play_bots(store: BotStore) -> None:
             try:
                 action = await loop.run_in_executor(None, agent.select_action, match.state, rng)
             except Exception:
+                # A random legal move keeps the human's match going.
                 traceback.print_exc()
-                del store.bots[match_id]  # stop retrying a failing match
-                continue
+                action = rng.choice(match.state.legal_actions())
             # The human may have left while the agent was thinking.
             if match.version == version:
                 match.apply(seat, action)

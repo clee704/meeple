@@ -79,7 +79,7 @@ def create_app(
             # Lobby seat labels (e.g. Kahuna Black/White) ride along from
             # the game view, so the frontend needs no per-game map of its own.
             info["seat_names"] = registry.make_view(info["game_id"]).seat_names()
-            info["opponents"] = store.opponents
+            info["opponents"] = store.opponents(info["game_id"])
         return games
 
     @app.post("/api/matches", status_code=201)

@@ -209,9 +209,12 @@ class Match:
 class MatchStore:
     _matches: dict[str, Match] = field(default_factory=dict)
     _by_code: dict[str, str] = field(default_factory=dict)
-    # Names of the opponents a creator may pick (the first is the default).
-    # Empty here; a subclass that seats a bot in `create` fills it in.
-    opponents: list[str] = field(default_factory=list)
+
+    def opponents(self, game_id: str) -> list[str]:
+        """Names of the opponents a creator may pick for `game_id` (the first
+        is the default). None here; a subclass that seats a bot in `create`
+        names them only for the games its bots can play."""
+        return []
 
     def create(
         self,
@@ -220,7 +223,7 @@ class MatchStore:
         creator_seat: int = 0,
         opponent: str | None = None,
     ) -> tuple[Match, str]:
-        if opponent is not None and opponent not in self.opponents:
+        if opponent is not None and opponent not in self.opponents(game_id):
             raise ValueError(f"unknown opponent {opponent!r}")
         self._evict_idle()
         view = registry.make_view(game_id)  # KeyError for games without a web view
