@@ -262,9 +262,15 @@ button.pile:disabled {
   }
 }
 
-/* A card that just entered your hand: lifted and glowing, then settles. */
+/* A card that just entered your hand: lifted and glowing, then settles.
+   DRAWN_MS in KahunaBoard.tsx matches its duration. */
 .card.drawn {
   animation: card-drawn 2.5s ease;
+}
+
+/* Held still while the opponent's moves replay; it finishes afterwards. */
+.card.drawn.paused {
+  animation-play-state: paused;
 }
 
 @keyframes card-drawn {
