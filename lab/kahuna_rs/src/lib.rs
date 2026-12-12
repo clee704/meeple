@@ -8,14 +8,17 @@
 mod determinize;
 mod engine;
 mod eval;
+mod nn;
 mod rng;
 mod search;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 use engine::{replay, State, NUM_ISLANDS};
 use eval::NUM_FEATURES;
+use nn::{encode, Net, NUM_INPUTS};
 use search::{Leaf, Params};
 
 fn err(e: String) -> PyErr {
@@ -31,6 +34,14 @@ fn coefficients(coef: Option<Vec<f64>>) -> PyResult<[f64; NUM_FEATURES]> {
     }
 }
 
+fn net(sizes: Option<Vec<usize>>, weights: Option<Vec<f32>>) -> PyResult<Option<Net>> {
+    match (sizes, weights) {
+        (None, None) => Ok(None),
+        (Some(sizes), Some(weights)) => Net::new(&sizes, &weights).map(Some).map_err(err),
+        _ => Err(err("nn_sizes and nn_weights go together".into())),
+    }
+}
+
 fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
     xs.iter().map(|&x| x.into()).collect()
 }
@@ -40,7 +51,9 @@ fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
 /// `leaf="fit"`. `mo=True` searches with one tree per player
 /// (multiple-observer ISMCTS) instead of the root player's single tree.
 /// `cheat=True` searches the true state (both hands) with unmasked keys, as
-/// a diagnostic; it cannot be combined with `mo`.
+/// a diagnostic; it cannot be combined with `mo`. `leaf="nn"` needs
+/// `nn_sizes` (layer widths, input first) and `nn_weights` (each layer's
+/// PyTorch weight, row-major, then its bias, as one flat list).
 #[pyclass(frozen, name = "Searcher")]
 struct PySearcher {
     params: Params,
@@ -52,7 +65,8 @@ impl PySearcher {
     #[pyo3(signature = (
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
-        leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false
+        leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false,
+        nn_sizes=None, nn_weights=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -70,6 +84,8 @@ impl PySearcher {
         intercept: f64,
         mo: bool,
         cheat: bool,
+        nn_sizes: Option<Vec<usize>>,
+        nn_weights: Option<Vec<f32>>,
     ) -> PyResult<Self> {
         let random_rollout = match rollout {
             "trunc" => false,
@@ -79,10 +95,15 @@ impl PySearcher {
         let leaf = match leaf {
             "heuristic" => Leaf::Heuristic,
             "fit" => Leaf::Fit,
+            "nn" => Leaf::Nn,
             _ => return Err(err(format!("unknown leaf {leaf:?}"))),
         };
         if leaf == Leaf::Fit && coef.is_none() {
             return Err(err("leaf=\"fit\" needs coef".into()));
+        }
+        let nn = net(nn_sizes, nn_weights)?;
+        if leaf == Leaf::Nn && nn.is_none() {
+            return Err(err("leaf=\"nn\" needs nn_sizes and nn_weights".into()));
         }
         if resample_every == 0 {
             return Err(err("resample_every must be at least 1".into()));
@@ -105,6 +126,7 @@ impl PySearcher {
                 leaf,
                 coef,
                 intercept,
+                nn,
                 mo,
                 cheat,
             },
@@ -219,6 +241,59 @@ fn trace(history: Vec<i64>, coef: Option<Vec<f64>>, intercept: f64) -> PyResult<
     Ok(out)
 }
 
+type Encoded<'py> = (Bound<'py, PyBytes>, Vec<u8>, Vec<f64>, i64);
+
+/// Every state of a logged game with a player to move (not terminal, no
+/// chance pending), as (encodings: `NUM_INPUTS` little-endian f32 per state
+/// in one bytes object, the player to move per state, the fitted logit that
+/// player 0 wins per state, the final winner or -1 for a draw).
+#[pyfunction]
+#[pyo3(signature = (history, coef=None, intercept=0.0))]
+fn encode_game<'py>(
+    py: Python<'py>,
+    history: Vec<i64>,
+    coef: Option<Vec<f64>>,
+    intercept: f64,
+) -> PyResult<Encoded<'py>> {
+    let coef = coefficients(coef)?;
+    let (bytes, movers, logits, winner) = py
+        .detach(move || -> Result<_, String> {
+            let mut s = State::new_initial();
+            let mut bytes = Vec::new();
+            let mut movers = Vec::new();
+            let mut logits = Vec::new();
+            for (i, &a) in history.iter().enumerate() {
+                s.apply_checked(a)
+                    .map_err(|e| format!("history[{i}]: {e}"))?;
+                if s.is_terminal() || s.is_pending() {
+                    continue;
+                }
+                for v in encode(&s) {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                movers.push(s.to_move);
+                logits.push(eval::logit(&s, &coef, intercept));
+            }
+            if !s.is_terminal() {
+                return Err("the game does not end".into());
+            }
+            Ok((bytes, movers, logits, s.winner() as i64))
+        })
+        .map_err(err)?;
+    Ok((PyBytes::new(py, &bytes), movers, logits, winner))
+}
+
+/// The net's logit that the player to move wins after `history`.
+#[pyfunction]
+fn nn_logit(history: Vec<i64>, nn_sizes: Vec<usize>, nn_weights: Vec<f32>) -> PyResult<f32> {
+    let net = Net::new(&nn_sizes, &nn_weights).map_err(err)?;
+    let (s, _) = replay(&history).map_err(err)?;
+    if s.is_terminal() || s.is_pending() {
+        return Err(err("nn_logit needs a player to move".into()));
+    }
+    Ok(net.logit(&s))
+}
+
 /// One world sampled for `viewer`, as its full action history.
 #[pyfunction]
 fn resample(py: Python<'_>, history: Vec<i64>, viewer: usize, seed: u64) -> PyResult<Vec<i64>> {
@@ -264,5 +339,8 @@ fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(resample, m)?)?;
     m.add_function(wrap_pyfunction!(resample_hands, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_game, m)?)?;
+    m.add_function(wrap_pyfunction!(nn_logit, m)?)?;
+    m.add("NUM_INPUTS", NUM_INPUTS)?;
     Ok(())
 }

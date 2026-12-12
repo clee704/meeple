@@ -1,0 +1,185 @@
+"""Train the `leaf="nn"` value net on a `lab/nn_data.py` dataset.
+
+An MLP (ReLU hidden layers, sigmoid output) of the mover's win probability,
+trained with AdamW and dropout on the training games and stopped on validation log-loss.
+Prints validation log-loss and accuracy for a constant (the training mean),
+the linear leaf (`lab/value.py`'s logit) and the net on the same positions,
+writes the weights for `lab/rs_agent.py`, then checks that the Rust forward
+pass agrees with the model.
+
+    uv run --no-project --python 3.14 --with torch --with numpy --with $MAC \\
+        python -m lab.nn_train lab/selfplay/nn-data.npz --hidden 64 64
+"""
+
+import argparse
+import copy
+import json
+import math
+import random
+import struct
+import zlib
+
+import kahuna_rs
+import numpy as np
+import torch
+from torch import nn
+
+from lab.nn_data import DEFAULT_GLOBS, _games
+from lab.rs_agent import NN_WEIGHTS, load_nn
+
+
+def mlp(sizes: list[int], dropout: float = 0.0) -> nn.Sequential:
+    layers: list[nn.Module] = []
+    for i in range(len(sizes) - 1):
+        layers.append(nn.Linear(sizes[i], sizes[i + 1]))
+        if i < len(sizes) - 2:
+            layers.append(nn.ReLU())
+            if dropout:
+                layers.append(nn.Dropout(dropout))
+    return nn.Sequential(*layers)
+
+
+def save_nn(path, model: nn.Sequential, sizes: list[int]):
+    """`KNN1`, the layer count, the widths (u32), then each layer's weight
+    (row-major) and bias as little-endian f32."""
+    flat = []
+    for layer in model:
+        if isinstance(layer, nn.Linear):
+            flat.append(layer.weight.detach().cpu().numpy().ravel())
+            flat.append(layer.bias.detach().cpu().numpy())
+    flat = np.concatenate(flat).astype("<f4")
+    with open(path, "wb") as f:
+        f.write(b"KNN1" + struct.pack(f"<I{len(sizes)}I", len(sizes), *sizes) + flat.tobytes())
+
+
+def metrics(p: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Log-loss over all positions; accuracy over positions not drawn."""
+    p = np.clip(p.astype(np.float64), 1e-7, 1 - 1e-7)
+    loss = float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+    decided = y != 0.5
+    acc = float(np.mean((p[decided] > 0.5) == (y[decided] == 1)))
+    return loss, acc
+
+
+def predict(model, x16: np.ndarray, batch=65536) -> np.ndarray:
+    model.eval()
+    out = []
+    with torch.no_grad():
+        for i in range(0, len(x16), batch):
+            out.append(
+                model(torch.from_numpy(x16[i : i + batch].astype(np.float32))).squeeze(1).numpy()
+            )
+    return np.concatenate(out)
+
+
+def train(x, y, train_idx, val_idx, sizes, args):
+    epochs, lr, batch, patience, seed = args.epochs, args.lr, args.batch, args.patience, args.seed
+    torch.manual_seed(seed)
+    model = mlp(sizes, args.dropout)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.wd)
+    sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, factor=0.3, patience=1)
+    loss_fn = nn.BCEWithLogitsLoss()
+    xv, yv = x[val_idx], y[val_idx]
+    best, best_state, bad = math.inf, None, 0
+    rng = np.random.default_rng(seed)
+    for epoch in range(epochs):
+        model.train()
+        order = rng.permutation(train_idx)
+        for i in range(0, len(order), batch):
+            idx = np.sort(order[i : i + batch])
+            xb = torch.from_numpy(x[idx].astype(np.float32))
+            yb = torch.from_numpy(y[idx])
+            opt.zero_grad()
+            loss_fn(model(xb).squeeze(1), yb).backward()
+            opt.step()
+        val_loss, val_acc = metrics(1 / (1 + np.exp(-predict(model, xv))), yv)
+        sched.step(val_loss)
+        print(f"epoch {epoch + 1}: val log-loss {val_loss:.4f} acc {val_acc:.4f}", flush=True)
+        if val_loss < best - 1e-4:
+            best, best_state, bad = val_loss, copy.deepcopy(model.state_dict()), 0
+        else:
+            bad += 1
+            if bad >= patience:
+                break
+    model.load_state_dict(best_state)
+    return model
+
+
+def check_rust(model, path, globs, count=40) -> float:
+    """Max |torch - Rust| logit over the first `count` decision states of
+    validation games, with the weights read back from `path`."""
+    sizes, weights = load_nn(path)
+    worst, seen = 0.0, 0
+    model.eval()
+    for _, rec in _games(globs):
+        actions = rec["actions"]
+        if zlib.crc32(np.asarray(actions, dtype=np.int16).tobytes()) % 4:
+            continue
+        raw, *_ = kahuna_rs.encode_game(actions)
+        x = np.frombuffer(raw, dtype="<f4").reshape(-1, kahuna_rs.NUM_INPUTS)
+        with torch.no_grad():
+            want = model(torch.from_numpy(x.copy())).squeeze(1).numpy()
+        k = 0
+        for i in range(1, len(actions) + 1):
+            try:
+                got = kahuna_rs.nn_logit(actions[:i], sizes, weights)
+            except ValueError:  # chance pending or terminal
+                continue
+            worst = max(worst, abs(got - float(want[k])))
+            k += 1
+            seen += 1
+            if seen >= count:
+                return worst
+    return worst
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("data", nargs="?", default="lab/selfplay/nn-data.npz")
+    ap.add_argument("--hidden", type=int, nargs="+", default=[64, 64])
+    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--batch", type=int, default=1024)
+    ap.add_argument("--patience", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--wd", type=float, default=0.02, help="AdamW weight decay")
+    ap.add_argument("--dropout", type=float, default=0.6)
+    ap.add_argument("--out", default=str(NN_WEIGHTS))
+    ap.add_argument(
+        "--globs", nargs="*", default=list(DEFAULT_GLOBS), help="logs for the Rust check"
+    )
+    args = ap.parse_args()
+    torch.set_num_threads(4)
+    random.seed(args.seed)
+
+    d = np.load(args.data)
+    x, y, val = d["x"], d["y"], d["val"]
+    train_idx, val_idx = np.flatnonzero(~val), np.flatnonzero(val)
+    print(f"train {len(train_idx)} positions, validation {len(val_idx)}")
+    sizes = [x.shape[1], *args.hidden, 1]
+    model = train(x, y, train_idx, val_idx, sizes, args)
+
+    yv = y[val_idx]
+    preds = {
+        "constant": np.full(len(val_idx), y[train_idx].mean()),
+        "linear (value.py)": 1 / (1 + np.exp(-d["fit_logit"][val_idx])),
+        f"net {'x'.join(map(str, args.hidden))}": 1 / (1 + np.exp(-predict(model, x[val_idx]))),
+    }
+    # The linear leaf was fitted on all games of some logs; `unseen` drops
+    # those so it is held out too.
+    unseen = ~d["fit_seen"][val_idx]
+    rows = {name: (*metrics(p, yv), *metrics(p[unseen], yv[unseen])) for name, p in preds.items()}
+    print(f"validation: all {len(yv)} positions | {unseen.sum()} unseen by the linear fit")
+    print(
+        "| leaf | log-loss | accuracy | unseen log-loss | unseen accuracy |\n|---|---|---|---|---|"
+    )
+    for name, r in rows.items():
+        print(f"| {name} | " + " | ".join(f"{v:.4f}" for v in r) + " |")
+    save_nn(args.out, model, sizes)
+    worst = check_rust(model, args.out, args.globs)
+    print(f"wrote {args.out}; Rust vs torch max |logit diff| {worst:.2e}")
+    print(json.dumps({k: list(v) for k, v in rows.items()}))
+
+
+if __name__ == "__main__":
+    main()

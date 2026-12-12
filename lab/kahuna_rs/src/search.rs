@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use crate::determinize::{compile, resample};
 use crate::engine::{Entry, Reason, State, DISCARD_BASE, NUM_ACTIONS};
 use crate::eval::{evaluate, logit, NUM_FEATURES};
+use crate::nn::Net;
 use crate::rng::Rng;
 
 const CHANCE: i8 = -1;
@@ -33,6 +34,7 @@ const OMNISCIENT: u8 = 2;
 pub enum Leaf {
     Heuristic,
     Fit,
+    Nn,
 }
 
 #[derive(Clone)]
@@ -49,6 +51,8 @@ pub struct Params {
     pub leaf: Leaf,
     pub coef: [f64; NUM_FEATURES],
     pub intercept: f64,
+    /// The learned leaf, required for `Leaf::Nn`.
+    pub nn: Option<Net>,
     /// Multiple-observer search: one tree per player instead of one tree
     /// keyed by the root player's observations.
     pub mo: bool,
@@ -219,6 +223,16 @@ impl<'a> Searcher<'a> {
         match self.p.leaf {
             Leaf::Fit => (logit(&s, &self.p.coef, self.p.intercept) / 2.0).tanh(),
             Leaf::Heuristic => (evaluate(&s, 0) / self.p.eval_scale).tanh(),
+            Leaf::Nn => {
+                let net = self.p.nn.as_ref().expect("leaf=nn needs a net");
+                // 2p - 1 for the player to move, turned to player 0's view.
+                let v = (net.logit(&s) as f64 / 2.0).tanh();
+                if s.to_move == 0 {
+                    v
+                } else {
+                    -v
+                }
+            }
         }
     }
 
@@ -518,6 +532,7 @@ mod tests {
             leaf: Leaf::Heuristic,
             coef: [0.0; NUM_FEATURES],
             intercept: 0.0,
+            nn: None,
             mo,
             cheat,
         }

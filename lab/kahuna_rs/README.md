@@ -30,6 +30,18 @@ player's real hand. Without `mo` the search is unchanged, move for move.
 starts every iteration from the true state, both hands included, in one tree
 whose keys hide nothing; it cannot be combined with `mo`.
 
+`leaf=nn` (for example `rs:iterations=20000,c=2.0,leaf=nn`, optionally with
+`nn=<path>`) scores rollout leaves with a small MLP instead of the fitted
+logit: `src/nn.rs` encodes the full state from the mover's view (bridge
+owners, per-island counts and control, both hands, the face-up row, pile and
+discard sizes, scoring round, scores, turn phase and seat) and runs a plain
+f32 forward pass. `lab/rs_agent.py` loads `lab/nn/leaf.bin` unless `nn`
+names another file. `lab/nn_data.py` builds the dataset from log globs with
+`encode_game` and `lab/nn_train.py` trains the net with PyTorch, prints
+validation log-loss and accuracy against a constant and the linear leaf, and
+checks the Rust forward pass against the model. With `rollout_plies=0` the
+net scores each newly expanded node directly.
+
 ## Build
 
 Needs rustup's toolchain in `~/.cargo/bin`; maturin runs through uvx. From

@@ -7,10 +7,14 @@ searches with one tree per player, keyed by that player's observations
 (multiple-observer ISMCTS), instead of one tree keyed by the root player's,
 and `cheat`: true (or 1) searches the true state, both hands included, with
 nothing hidden in the tree keys, as a diagnostic; it excludes `mo`.
+`leaf="nn"` scores leaves with the value net in `lab/nn/leaf.bin`
+(`lab/nn_train.py`), or the file given as `nn`.
 Build the wheel as `lab/kahuna_rs/README.md` describes.
 """
 
 import json
+import struct
+from array import array
 from pathlib import Path
 
 import kahuna_rs
@@ -22,6 +26,21 @@ from meeple.framework.game import CHANCE
 from meeple.games.kahuna.engine import KahunaState
 
 _WEIGHTS = Path(__file__).with_name("value_weights.json")
+NN_WEIGHTS = Path(__file__).parent / "nn" / "leaf.bin"
+
+
+def load_nn(path) -> tuple[list[int], list[float]]:
+    """Layer widths and flat weights from a `lab/nn_train.py` file."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"KNN1":
+        raise ValueError(f"{path}: not a leaf net")
+    (n,) = struct.unpack_from("<I", data, 4)
+    sizes = list(struct.unpack_from(f"<{n}I", data, 8))
+    weights = array("f")
+    weights.frombytes(data[8 + 4 * n :])
+    if struct.pack("=I", 1) != struct.pack("<I", 1):
+        weights.byteswap()
+    return sizes, weights.tolist()
 
 
 def history(state: KahunaState) -> list[int]:
@@ -50,9 +69,11 @@ class RSAgent(Agent):
         leaf: str = "fit",
         mo: bool = False,
         cheat: bool = False,
+        nn: str | None = None,
     ):
         # Weights are read here so a refit needs no rebuild.
         weights = json.loads(_WEIGHTS.read_text())
+        nn_sizes, nn_weights = load_nn(nn or NN_WEIGHTS) if leaf == "nn" else (None, None)
         self._searcher = kahuna_rs.Searcher(
             iterations=iterations,
             seconds=seconds,
@@ -68,6 +89,8 @@ class RSAgent(Agent):
             intercept=weights["intercept"],
             mo=bool(mo),
             cheat=bool(cheat),
+            nn_sizes=nn_sizes,
+            nn_weights=nn_weights,
         )
         self.last_root: Node | None = None
         self.last_iterations = 0
