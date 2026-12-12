@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, getState, leaveMatch, postAction } from './api'
 import { useConfirm } from './Confirm'
 import { mergeEnvelope } from './envelope'
@@ -213,6 +213,24 @@ export function MatchScreen({
     if (e.meta) setMeta(e.meta)
   }, [])
 
+  // The HUD reads `hud`, which trails `env` while the board is still
+  // replaying moves (see GameRendererProps.reportPresenting), so the turn
+  // indicator, your-turn chime and verdict never run ahead of the board.
+  // It keeps its own absorb time so its clocks tick on smoothly.
+  const presentingRef = useRef(false)
+  const [presenting, setPresenting] = useState(false)
+  const reportPresenting = useCallback((p: boolean) => {
+    presentingRef.current = p
+    setPresenting(p)
+  }, [])
+  const [hud, setHud] = useState<{ env: Envelope; at: number } | null>(null)
+  // A layout effect runs after the board's own (children's come first), so
+  // a replay that this envelope starts has already reported itself.
+  useLayoutEffect(() => {
+    if (env && !presentingRef.current) setHud((h) => (h?.env === env ? h : { env, at: absorbedAtRef.current }))
+  }, [env, presenting])
+  const hudEnv = hud?.env ?? env
+
   // Ding when the opponent joins — the creator is usually waiting in
   // another tab or across the room. Only on the observed transition, so a
   // reload of an in-progress match stays quiet. A freshly created match
@@ -221,26 +239,26 @@ export function MatchScreen({
   const prevStatus = useRef<MatchStatus | undefined>(freshlyCreated ? 'waiting' : undefined)
   useEffect(() => {
     const prev = prevStatus.current
-    prevStatus.current = env?.status
-    if (prev === 'waiting' && env?.status === 'in_progress') playSound('joined')
-  }, [env?.status])
+    prevStatus.current = hudEnv?.status
+    if (prev === 'waiting' && hudEnv?.status === 'in_progress') playSound('joined')
+  }, [hudEnv?.status])
 
   // Ding when it becomes your turn — eyes drift away while the opponent
   // thinks. Only on an observed flip mid-game: joining or reloading into
   // your own turn stays quiet, and the match-start flip is already covered
   // by the join sound.
-  const prevTurn = useRef({ status: env?.status, yours: env?.your_turn })
+  const prevTurn = useRef({ status: hudEnv?.status, yours: hudEnv?.your_turn })
   useEffect(() => {
     const prev = prevTurn.current
-    prevTurn.current = { status: env?.status, yours: env?.your_turn }
-    if (prev.status === 'in_progress' && env?.status === 'in_progress' && !prev.yours && env.your_turn)
+    prevTurn.current = { status: hudEnv?.status, yours: hudEnv?.your_turn }
+    if (prev.status === 'in_progress' && hudEnv?.status === 'in_progress' && !prev.yours && hudEnv.your_turn)
       playSound('your-turn')
-  }, [env?.status, env?.your_turn])
+  }, [hudEnv?.status, hudEnv?.your_turn])
 
   // The server's elapsed_seconds only refreshes when the state changes, so
   // tick locally once a second to keep the clock moving between polls.
   const [, setTick] = useState(0)
-  const running = env?.status === 'in_progress'
+  const running = hudEnv?.status === 'in_progress'
   useEffect(() => {
     if (!running) return
     const id = setInterval(() => setTick((t) => t + 1), 1000)
@@ -298,29 +316,34 @@ export function MatchScreen({
     const prompt =
       env?.status === 'in_progress' ? 'Quit this match? Your opponent wins by forfeit.' : 'Quit this match?'
     if (!(await ask(prompt, { confirmLabel: 'Quit match', danger: true }))) return
-    try {
-      await leaveMatch(session)
-    } catch (err) {
-      // Leaving anyway is still the right outcome even if the request failed
-      // (e.g. the match was already gone) -- don't strand the player here.
-      if (err instanceof ApiError) onError(err.message)
-      else onError(String(err))
+    // The match may already be over while the HUD still replays its end.
+    if (envRef.current?.status !== 'finished') {
+      try {
+        await leaveMatch(session)
+      } catch (err) {
+        // Leaving anyway is still the right outcome even if the request failed
+        // (e.g. the match was already gone) -- don't strand the player here.
+        if (err instanceof ApiError) onError(err.message)
+        else onError(String(err))
+      }
     }
     onExit()
   }
 
-  if (!env) return <p className="dim">Loading…</p>
+  if (!env || !hudEnv) return <p className="dim">Loading…</p>
 
   // Both clocks come from the server (so they survive reloads) and tick
-  // locally between polls.
-  const sinceAbsorb = running ? (Date.now() - absorbedAtRef.current) / 1000 : 0
-  const elapsed = env.elapsed_seconds + sinceAbsorb
-  const turnElapsed = env.turn_elapsed_seconds + sinceAbsorb
+  // locally between polls. A held HUD counts on from its own envelope, but
+  // never past the match's final time.
+  const sinceAbsorb = running ? (Date.now() - (hud?.at ?? absorbedAtRef.current)) / 1000 : 0
+  const upTo = (s: number, final: number) => (env.status === 'finished' ? Math.min(s, final) : s)
+  const elapsed = upTo(hudEnv.elapsed_seconds + sinceAbsorb, env.elapsed_seconds)
+  const turnElapsed = upTo(hudEnv.turn_elapsed_seconds + sinceAbsorb, env.turn_elapsed_seconds)
   const Board = renderers[env.game_id]
   return (
     <div className="match">
       <Hud
-        env={env}
+        env={hudEnv}
         clock={formatClock(elapsed)}
         turnClock={formatClock(turnElapsed)}
         session={session}
@@ -339,6 +362,7 @@ export function MatchScreen({
           result={env.result}
           submitAction={submitAction}
           reportHud={setHudExtras}
+          reportPresenting={reportPresenting}
         />
       ) : (
         <p>

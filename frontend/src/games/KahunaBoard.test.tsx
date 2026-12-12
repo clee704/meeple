@@ -1,0 +1,114 @@
+import { act, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { HistoryEntry } from '../types'
+import { KahunaBoard } from './KahunaBoard'
+import type { KahunaObservation } from './kahunaTypes'
+import type { GameRendererProps } from './registry'
+
+vi.mock('../sound', () => ({ playSound: vi.fn() }))
+
+const ME = 0
+const OPP = 1
+
+beforeAll(() => {
+  // jsdom has no layout: stub what the island-label sizing reads.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  }
+  window.matchMedia ??= (query: string) =>
+    ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList
+  SVGSVGElement.prototype.getScreenCTM ??= () => null
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function observation(overrides: Partial<KahunaObservation> = {}): KahunaObservation {
+  return {
+    bridges: [null, null],
+    control: { ALOA: null, BARI: null, COCO: null },
+    hand: ['ALOA', 'BARI'],
+    opponent_hand_count: 3,
+    face_up: ['ALOA', 'BARI', 'COCO'],
+    pile_count: 10,
+    discard: [],
+    my_hidden_discards: [],
+    opponent_hidden_discard_count: 0,
+    scores: [0, 0],
+    scoring_count: 0,
+    round_points: [],
+    final_turns_remaining: null,
+    ...overrides,
+  }
+}
+
+function board(obs: KahunaObservation, history: HistoryEntry[], extra: Partial<GameRendererProps> = {}) {
+  return (
+    <KahunaBoard
+      observation={obs as unknown as Record<string, unknown>}
+      meta={{ islands: ['ALOA', 'BARI', 'COCO'], bridges: [['ALOA', 'BARI'], ['BARI', 'COCO']] }}
+      seat={ME}
+      yourTurn={false}
+      legalActions={[]}
+      history={history}
+      result={null}
+      submitAction={vi.fn()}
+      {...extra}
+    />
+  )
+}
+
+describe('KahunaBoard', () => {
+  it("shows the opponent's draw only after their play has played out, then hands over the turn", () => {
+    const reportPresenting = vi.fn()
+    const { container, rerender } = render(board(observation(), [], { reportPresenting }))
+    const turn: HistoryEntry[] = [
+      { actor: OPP, meta: { kind: 'place', bridge: 0, islands: ['ALOA', 'BARI'], spend: ['ALOA'] } },
+      { actor: OPP, meta: { kind: 'take_faceup', slot: 1, card: 'BARI' } },
+    ]
+    const after = observation({ bridges: [OPP, null], face_up: ['ALOA', 'KAHU', 'COCO'], discard: ['ALOA'] })
+    // The opponent's whole turn arrives in one poll.
+    rerender(board(after, turn, { reportPresenting, yourTurn: true }))
+    const ghost = () => container.querySelector('.ghost-taken')
+
+    expect(screen.getByText('Opponent played')).toBeTruthy()
+    expect(ghost()).toBeNull()
+    expect(screen.queryByText('KAHU')).toBeNull() // the face-up refill waits for the draw
+    expect(reportPresenting).toHaveBeenLastCalledWith(true)
+
+    act(() => vi.advanceTimersByTime(3000))
+    expect(screen.queryByText('Opponent played')).toBeNull()
+    expect(ghost()).toBeNull()
+
+    act(() => vi.advanceTimersByTime(700))
+    expect(ghost()?.textContent).toBe('BARI')
+    expect(container.querySelector('.drawn-in')).not.toBeNull()
+    expect(screen.queryByText('Play')).toBeNull()
+
+    act(() => vi.advanceTimersByTime(1600))
+    expect(ghost()).toBeNull()
+    expect(reportPresenting).toHaveBeenLastCalledWith(false)
+    expect(screen.getByText('Play')).toBeTruthy()
+  })
+
+  it('clears the drawn-card highlight even when another update lands during it', () => {
+    const { rerender } = render(board(observation(), []))
+    const myDraw: HistoryEntry = { actor: ME, meta: { kind: 'draw_blind' } }
+    rerender(board(observation({ hand: ['ALOA', 'BARI', 'LALE'] }), [myDraw]))
+    expect(screen.getByText('LALE').className).toContain('drawn')
+
+    act(() => vi.advanceTimersByTime(1000))
+    const skip: HistoryEntry = { actor: OPP, meta: { kind: 'skip' } }
+    rerender(board(observation({ hand: ['ALOA', 'BARI', 'LALE'] }), [myDraw, skip]))
+    act(() => vi.advanceTimersByTime(2000))
+
+    expect(screen.getByText('LALE').className).not.toContain('drawn')
+  })
+})

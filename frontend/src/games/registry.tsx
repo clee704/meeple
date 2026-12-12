@@ -23,6 +23,12 @@ export interface GameRendererProps {
   // header on wide screens and the kebab menu on narrow ones. Pass null to
   // clear. A renderer that has nothing to add simply never calls it.
   reportHud?: (node: ReactNode) => void
+  // Optional: true while the renderer is still replaying moves it has
+  // already received (e.g. the opponent's turn, one move at a time). The
+  // shell then keeps its HUD — turn indicator, your-turn chime, end-of-game
+  // verdict — on the last settled envelope, so they don't run ahead of the
+  // board. A renderer that shows every update at once never calls it.
+  reportPresenting?: (presenting: boolean) => void
 }
 
 // Memoized: MatchScreen re-renders every second for its clock tick, and a
