@@ -11,6 +11,7 @@ import pytest
 
 from meeple.framework.chance import resolve_chance
 from meeple.framework.game import CHANCE
+from meeple.games.kahuna import determinize
 from meeple.games.kahuna.engine import (
     DECK,
     DISCARD_BASE,
@@ -92,6 +93,27 @@ def test_resampled_worlds_match_the_viewers_information_state(game_seed):
         ply += 1
     for viewer in (0, 1):  # terminal states resample too
         _assert_consistent(state.resample_from_infostate(viewer, random.Random(0)), state, viewer)
+
+
+def test_forced_hidden_draws_do_not_exhaust_the_search_budget():
+    # Seat 0's open plays here force its first seven hidden draws (the Rust
+    # port's regression case). Without the look-ahead pruning, about 40% of
+    # searches ran out of budget.
+    history = [1, 10, 9, 8, 2, 7, 0, 1, 0, 135, 11, 137, 4, 135, 10, 137, 3, 5, 135, 3, 13, 135]
+    history += [9, 42, 135, 6, 21, 137, 4, 51, 26, 10, 137, 5, 25, 135, 11, 19, 50, 12, 135, 7]
+    history += [47, 6]
+    state = KahunaGame().new_initial_state()
+    for action in history:
+        state = state.apply_action(action)
+    entries = []
+    node = state.log
+    while node is not None:
+        entries.append(node)
+        node = node.parent
+    flow = determinize._compile(entries[::-1], 1)
+    rng = random.Random(1)
+    for _ in range(100):
+        assert determinize._search(flow, rng, determinize._SEARCH_BUDGET) is not None
 
 
 def test_hidden_information_actually_varies_across_samples():

@@ -24,9 +24,11 @@ produces a consistent world. Instead:
    depletion, which is what makes each epoch's draws exhaust its pile). A
    per-epoch balance ledger — observed + hidden draws vs. pile contents,
    where a hidden discard in epoch e "returns" into epoch e+1's pile —
-   prunes doomed branches early instead of deep. Candidate identities are
-   tried in a copies-weighted random order, so the first solution found is
-   a plausible (if not exactly posterior-weighted) sample.
+   prunes doomed branches early instead of deep, and a look-ahead
+   (`covers_spends`) drops choices that would starve the opponent's later
+   open plays. Candidate identities are tried in a copies-weighted random
+   order, so the first solution found is a plausible (if not exactly
+   posterior-weighted) sample.
 3. `_apply` re-applies the whole log through the real engine with every
    hidden identity forced to its chosen value; `apply_action`'s legality
    checks backstop the whole construction.
@@ -68,6 +70,9 @@ from meeple.games.kahuna.graph import ISLANDS
 
 _MAX_ATTEMPTS = 20
 _SEARCH_BUDGET = 20_000  # candidate applications per attempt; restarts reshuffle
+# The budget of one last search after `_MAX_ATTEMPTS` failures, so that a
+# rare hard position costs time rather than the game.
+_FALLBACK_BUDGET = 10_000_000
 
 
 def resample_from_infostate(state: KahunaState, viewer: int, rng: random.Random) -> KahunaState:
@@ -79,16 +84,20 @@ def resample_from_infostate(state: KahunaState, viewer: int, rng: random.Random)
     entries.reverse()
 
     flow = _compile(entries, viewer)
-    for _ in range(_MAX_ATTEMPTS):
-        choices = _search(flow, rng)
+    for attempt in range(_MAX_ATTEMPTS + 1):
+        budget = _SEARCH_BUDGET if attempt < _MAX_ATTEMPTS else _FALLBACK_BUDGET
+        choices = _search(flow, rng, budget)
         if choices is None:
             continue
         sample = _apply(entries, viewer, *choices)
         if sample is not None:
             return sample
-    # The true world is always reachable, so exhausting the attempts is
-    # statistically impossible short of a bug in the search above.
-    raise RuntimeError(f"no world consistent with the log sampled in {_MAX_ATTEMPTS} attempts")
+    # The true world is always reachable, so exhausting the attempts and the
+    # fallback search is statistically impossible short of a bug above.
+    raise RuntimeError(
+        f"no world consistent with the log found in {_MAX_ATTEMPTS} attempts "
+        f"and a search of {_FALLBACK_BUDGET} steps"
+    )
 
 
 def _spent_cards(action: Action) -> tuple[str, ...]:
@@ -188,7 +197,9 @@ def _compile(entries: list[_LogNode], viewer: int) -> _Flow:
     return _Flow(ops, epoch + 1, observed, known_pile)
 
 
-def _search(flow: _Flow, rng: random.Random) -> tuple[list[str], dict[int, str]] | None:
+def _search(
+    flow: _Flow, rng: random.Random, budget: int
+) -> tuple[list[str], dict[int, str]] | None:
     """Choose an island for every hidden draw and hidden discard such that
     the whole flow simulates cleanly. Returns the draw identities in op
     order and the discard identities by log-entry index."""
@@ -221,13 +232,73 @@ def _search(flow: _Flow, rng: random.Random) -> tuple[list[str], dict[int, str]]
         return None
     draw_choices: list[str] = []
     discard_choices: dict[int, str] = {}
-    budget = _SEARCH_BUDGET
 
     def candidates(zone: Counter) -> list[str]:
         # Distinct islands in a copies-weighted random order.
         instances = list(zone.elements())
         rng.shuffle(instances)
         return list(dict.fromkeys(instances))
+
+    def covers_spends(start: int, draw: bool) -> set[str]:
+        """The islands whose move into (`draw`, a hidden draw) or out of (a
+        hidden discard) the opponent's hand keeps the opponent's later open
+        plays coverable. Before each play from `start` on, let an island's
+        shortfall be the copies the plays so far need beyond the hand and
+        the witnessed gains. The shortfalls together must not outnumber the
+        hidden draws in between, and until the next reshuffle each must fit
+        in that island's pile minus the copies seen drawn meanwhile. Later
+        hidden discards and later epochs' piles are left out, so this never
+        rejects a feasible choice. Without it, a choice that starves a later
+        play is found out only at that play, and the search can spend its
+        whole budget below the mistake."""
+        allowed = set(ISLANDS)
+        # net: plays minus gains since `start`; peak: its running maximum,
+        # so the shortfall is max(0, peak - hand); missing: their sum.
+        net: Counter = Counter()
+        peak: Counter = Counter()
+        seen: Counter = Counter()
+        same_epoch = True
+        missing = draws = 0
+        for op in flow.ops[start:]:
+            kind = op[0]
+            if kind == "draw_hidden":
+                draws += 1
+            elif kind == "draw_seen":
+                seen[op[1]] += 1
+            elif kind == "reshuffle":
+                same_epoch = False
+            elif kind == "gain":
+                net[op[1]] -= 1
+            elif kind == "spend":
+                for card in op[1]:
+                    net[card] += 1
+                    if net[card] > peak[card]:
+                        peak[card] = net[card]
+                        if peak[card] > hand[card]:
+                            missing += 1
+                    if same_epoch:
+                        # A draw of the card lowers both sides by one; a
+                        # discard of it deepens a shortfall where peak >=
+                        # hand and leaves the pile alone.
+                        supply = pile[card] - seen[card]
+                        short = max(0, peak[card] - hand[card])
+                        if short > supply:
+                            return set()
+                        if not draw and peak[card] >= hand[card] and short + 1 > supply:
+                            allowed.discard(card)
+                # A draw of island i lowers `missing` by one where peak > hand;
+                # a discard raises it where peak >= hand.
+                slack = draws - missing
+                tight = -1 if draw else 0
+                if slack < tight:
+                    return set()
+                if slack == tight:
+                    allowed = {
+                        i for i in allowed if (peak[i] > hand[i] if draw else peak[i] < hand[i])
+                    }
+                if not allowed:
+                    return allowed
+        return allowed
 
     def run(position: int) -> bool:
         nonlocal budget
@@ -285,7 +356,10 @@ def _search(flow: _Flow, rng: random.Random) -> tuple[list[str], dict[int, str]]
                     pending_returns[return_epoch] -= 1
                 elif kind == "draw_hidden":
                     pending_draws[epoch] -= 1
+                allowed = covers_spends(position + 1, kind == "draw_hidden")
                 for island in candidates(zone):
+                    if island not in allowed:
+                        continue
                     if budget <= 0:
                         break
                     budget -= 1
