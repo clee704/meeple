@@ -1,14 +1,17 @@
 """Run from the repo root: python3 -m unittest discover -s lab"""
 
+import os
 import random
+import subprocess
 import unittest
+from unittest import mock
 
 from lab import (
     _env,  # noqa: F401
     value,
 )
 from lab.ismcts import ISMCTSAgent, _player_key
-from lab.llm import SYSTEM_PROMPT, describe_position
+from lab.llm import SYSTEM_PROMPT, LLMAgent, _parse_move, describe_position
 from lab.rules import RULES
 from lab.tactics import Report
 from lab.tournament import play_game
@@ -79,14 +82,13 @@ class ISMCTSTest(unittest.TestCase):
                 stack.append(child)
 
     def test_single_legal_action_skips_search(self):
+        # Seed 1 after 113 random decisions is a known forced move.
+        s = _advance(1, 113)
+        legal = s.legal_actions()
+        self.assertEqual(len(legal), 1)
         agent = ISMCTSAgent(iterations=10)
-        for seed in range(20):
-            s = _advance(seed, 30)
-            if not s.is_terminal() and len(s.legal_actions()) == 1:
-                agent.last_root = None
-                agent.select_action(s, random.Random(0))
-                self.assertIsNone(agent.last_root)
-                return
+        agent.search = agent._search_trees = lambda *_: self.fail("searched a forced move")
+        self.assertEqual(agent.select_action(s, random.Random(0)), legal[0])
 
     def test_full_games_run(self):
         for i, spec in enumerate(["ismcts:iterations=20", "ismcts:iterations=20,rollout=trunc"]):
@@ -134,6 +136,28 @@ class ISMCTSTest(unittest.TestCase):
         text = describe_position(s, s.current_player())
         self.assertIn("Bridge lines:", text)
         self.assertIn("Opponent's last turn:", text)
+
+    def test_llm_move_parse(self):
+        self.assertEqual(_parse_move("Take the bridge.\nMOVE: 2\n\n", 3), 2)
+        self.assertIsNone(_parse_move("MOVE: 2 looks good, but wait.", 3))
+        self.assertIsNone(_parse_move("Hmm.\nMOVE: 1.5", 3))
+        self.assertIsNone(_parse_move("MOVE: 3", 3))
+        self.assertIsNone(_parse_move(None, 3))
+
+    def test_llm_call_dirs_are_removed(self):
+        dirs = []
+
+        def run(cmd, **kwargs):
+            dirs.append(kwargs.get("cwd") or cmd[cmd.index("-C") + 1])
+            if "env" in kwargs:
+                dirs.append(kwargs["env"]["CODEX_HOME"])
+            raise subprocess.TimeoutExpired(cmd, 0)
+
+        with mock.patch("lab.llm.subprocess.run", run):
+            for cli in ("claude", "codex"):
+                self.assertIsNone(LLMAgent(cli=cli)._ask("hi")[0])
+        self.assertEqual(len(dirs), 3)  # claude cwd; codex cwd and home
+        self.assertFalse(any(os.path.exists(d) for d in dirs))
 
 
 if __name__ == "__main__":

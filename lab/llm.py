@@ -176,13 +176,12 @@ _CODEX_FEATURES_OFF = (
 )  # fmt: skip
 
 
-def _codex_home() -> str:
-    """A CODEX_HOME holding only a link to the user's login and a game config.
+def _codex_home(home: str) -> None:
+    """Fill `home` as a CODEX_HOME holding only a link to the user's login and a game config.
 
     The user's own CODEX_HOME carries a global AGENTS.md (personal context) that
     must not reach the game prompts; `--ignore-user-config` does not skip it.
     """
-    home = tempfile.mkdtemp(prefix="kahuna-codex-home-")
     os.symlink(os.path.expanduser("~/.codex/auth.json"), os.path.join(home, "auth.json"))
     features = "\n".join(f"{name} = false" for name in _CODEX_FEATURES_OFF)
     with open(os.path.join(home, "config.toml"), "w") as f:
@@ -191,7 +190,16 @@ def _codex_home() -> str:
             f"developer_instructions = {json.dumps(SYSTEM_PROMPT, ensure_ascii=False)}\n"
             f"\n[features]\n{features}\n"
         )
-    return home
+
+
+def _parse_move(reply: str | None, count: int) -> int | None:
+    """The index on the reply's final nonempty line if it is exactly
+    `MOVE: <int>` below `count`; a move mentioned earlier is not a choice."""
+    lines = (reply or "").strip().splitlines()
+    match = re.fullmatch(r"MOVE:\s*(\d+)", lines[-1].strip()) if lines else None
+    if match and int(match[1]) < count:
+        return int(match[1])
+    return None
 
 
 class LLMAgent(Agent):
@@ -209,9 +217,6 @@ class LLMAgent(Agent):
         self.cli = cli
         self.effort = effort
         self._fallback = HeuristicAgent(evaluate)
-        self._cwd = tempfile.mkdtemp(prefix="kahuna-llm-")
-        if cli == "codex":
-            self._codex_home = _codex_home()
 
     def select_action(self, state, rng):
         legal = list(state.legal_actions())
@@ -231,9 +236,9 @@ class LLMAgent(Agent):
             record["replies"].append(reply)
             record["cost"] += cost
             record["seconds"] += seconds
-            match = re.findall(r"MOVE:\s*(\d+)", reply or "")
-            if match and int(match[-1]) < len(legal):
-                action = legal[int(match[-1])]
+            index = _parse_move(reply, len(legal))
+            if index is not None:
+                action = legal[index]
                 break
             message = prompt + "\n\nYour previous reply had no valid final `MOVE: <number>` line."
         record["fallback"] = action is None
@@ -246,8 +251,14 @@ class LLMAgent(Agent):
         return action
 
     def _ask(self, message: str) -> tuple[str | None, float, float]:
-        if self.cli == "codex":
-            return self._ask_codex(message)
+        # A fresh empty working directory per call, removed even on errors,
+        # so the CLI reads no project files and nothing outlives the call.
+        with tempfile.TemporaryDirectory(prefix="kahuna-llm-") as cwd:
+            if self.cli == "codex":
+                return self._ask_codex(message, cwd)
+            return self._ask_claude(message, cwd)
+
+    def _ask_claude(self, message: str, cwd: str) -> tuple[str | None, float, float]:
         cmd = [
             "claude", "-p", "--model", self.model,
             "--system-prompt", SYSTEM_PROMPT,
@@ -257,33 +268,33 @@ class LLMAgent(Agent):
         ]  # fmt: skip
         t = time.perf_counter()
         try:
-            out = subprocess.run(
-                cmd, capture_output=True, text=True, cwd=self._cwd, timeout=self.timeout
-            )
+            out = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=self.timeout)
             data = json.loads(out.stdout)
         except (subprocess.TimeoutExpired, json.JSONDecodeError):
             return None, 0.0, time.perf_counter() - t
         return data.get("result"), data.get("total_cost_usd") or 0.0, time.perf_counter() - t
 
-    def _ask_codex(self, message: str) -> tuple[str | None, float, float]:
+    def _ask_codex(self, message: str, cwd: str) -> tuple[str | None, float, float]:
         cmd = [
             "codex", "exec", "--strict-config", "--ephemeral", "--skip-git-repo-check",
-            "--sandbox", "read-only", "-C", self._cwd, "--json", "-m", self.model,
+            "--sandbox", "read-only", "-C", cwd, "--json", "-m", self.model,
         ]  # fmt: skip
         if self.effort:
             cmd += ["-c", f'model_reasoning_effort="{self.effort}"']
         t = time.perf_counter()
-        try:
-            out = subprocess.run(
-                [*cmd, "-"],
-                input=message,
-                capture_output=True,
-                text=True,
-                env={**os.environ, "CODEX_HOME": self._codex_home},
-                timeout=self.timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return None, 0.0, time.perf_counter() - t
+        with tempfile.TemporaryDirectory(prefix="kahuna-codex-home-") as home:
+            _codex_home(home)
+            try:
+                out = subprocess.run(
+                    [*cmd, "-"],
+                    input=message,
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "CODEX_HOME": home},
+                    timeout=self.timeout,
+                )
+            except subprocess.TimeoutExpired:
+                return None, 0.0, time.perf_counter() - t
         texts = []
         for line in out.stdout.splitlines():
             try:

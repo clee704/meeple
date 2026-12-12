@@ -15,11 +15,16 @@ import unittest
 from lab import _env  # noqa: F401
 from meeple.games.kahuna.engine import KahunaGame
 
-HAVE_RS = importlib.util.find_spec("kahuna_rs") is not None
-HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
-if HAVE_RS:
+# Without the wheel, `unittest discover -s lab` imports the Rust source
+# directory lab/kahuna_rs/ as a namespace package, so check for the API.
+try:
     import kahuna_rs
 
+    HAVE_RS = hasattr(kahuna_rs, "Searcher")
+except ImportError:
+    HAVE_RS = False
+HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
+if HAVE_RS:
     from lab import check_kahuna_rs as check
     from lab.rs_agent import NN_WEIGHTS, RSAgent, history, load_nn
     from lab.tournament import make_agent
@@ -74,6 +79,13 @@ class KahunaRsTest(unittest.TestCase):
                 self.assertEqual(agent.last_iterations, 200)
                 visits = sum(ch.visits for ch in agent.last_root.children.values())
                 self.assertEqual(visits, 200, spec)
+
+    def test_margin_weight_omits_win_rate(self):
+        s = check.state_after(check.positions([_random_game(0)], 1, seed=1)[0])
+        for weight, logged in ((0.0, True), (0.5, False)):
+            agent = make_agent(f"rs:iterations=50,margin_weight={weight}")
+            agent.select_action(s, random.Random(0))
+            self.assertEqual(agent.last_value is not None, logged)
 
     def test_nn_logit_matches_python_forward(self):
         sizes, weights = load_nn(NN_WEIGHTS)
