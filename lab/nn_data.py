@@ -5,7 +5,10 @@ game in the given JSONL globs, encoded by the Rust port from that player's
 view (`kahuna_rs.encode_game`), labeled with the game's final result for
 that player: 1 for a win, 0 for a loss, 0.5 for a draw. A game goes to
 validation when the CRC32 of its actions is 0 mod 4, so the split stays put
-when files are added. Inputs are exact in float16 (see `nn.rs`).
+when files are added. Inputs are exact in float16 (see `nn.rs`). `search`
+holds the logged search value of each position (`values` in
+`lab/tournament.py` logs: the chosen action's win rate for the mover), NaN
+where none was logged.
 
     uv run --no-project --python 3.14 --with numpy --with $MAC \\
         python -m lab.nn_data 'lab/selfplay/rs-*.jsonl' 'lab/selfplay/p2-*.jsonl' \\
@@ -40,9 +43,28 @@ def _games(patterns):
                     yield path, rec
 
 
+def search_values(rec: dict, n: int) -> np.ndarray:
+    """The record's logged search values over its `n` positions, NaN where
+    none. Position k is the k-th state with a player to move, so a value at
+    action index t (the state before `actions[t]`) must land on one."""
+    out = np.full(n, np.nan, dtype=np.float32)
+    values = rec.get("values")
+    if not values:
+        return out
+    at = {}
+    for t, (head, *_) in enumerate(kahuna_rs.trace(rec["actions"])):
+        if not head[3] and not head[1]:  # not terminal, no chance pending
+            at[t] = len(at)
+    assert len(at) == n, f"{len(at)} decisions, {n} positions"
+    for t, v in values:
+        assert t in at, f"value at action {t}, not a decision"
+        out[at[t]] = v
+    return out
+
+
 def build(patterns) -> dict[str, np.ndarray]:
     fit = json.loads(_FIT.read_text())
-    xs, ys, movers, logits, games, val, seen = [], [], [], [], [], [], []
+    xs, ys, movers, logits, games, val, seen, search = [], [], [], [], [], [], [], []
     fit_logs = set(fit["logs"])
     files = set()
     for g, (path, rec) in enumerate(_games(patterns)):
@@ -72,6 +94,7 @@ def build(patterns) -> dict[str, np.ndarray]:
         is_val = zlib.crc32(np.asarray(rec["actions"], dtype=np.int16).tobytes()) % 4 == 0
         val.append(np.full(len(mover), is_val))
         seen.append(np.full(len(mover), Path(path).name in fit_logs))
+        search.append(search_values(rec, len(mover)))
     print(f"{len(files)} files, {len(xs)} games, {sum(map(len, ys))} positions")
     return {
         "x": np.concatenate(xs),
@@ -82,6 +105,7 @@ def build(patterns) -> dict[str, np.ndarray]:
         "val": np.concatenate(val),
         # From a log `value_weights.json` was fitted on: in-sample for the linear leaf.
         "fit_seen": np.concatenate(seen),
+        "search": np.concatenate(search),
     }
 
 
@@ -94,7 +118,10 @@ def main():
     args = ap.parse_args()
     data = build(args.globs)
     np.savez(args.out, **data)
-    print(f"wrote {args.out}: validation {data['val'].mean():.3f} of positions")
+    print(
+        f"wrote {args.out}: validation {data['val'].mean():.3f} of positions, "
+        f"search values on {np.isfinite(data['search']).mean():.3f}"
+    )
 
 
 if __name__ == "__main__":

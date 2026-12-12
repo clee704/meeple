@@ -6,14 +6,17 @@ full sweep is `lab/check_kahuna_rs.py`.
 """
 
 import importlib.util
+import json
 import random
 import struct
+import tempfile
 import unittest
 
 from lab import _env  # noqa: F401
 from meeple.games.kahuna.engine import KahunaGame
 
 HAVE_RS = importlib.util.find_spec("kahuna_rs") is not None
+HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 if HAVE_RS:
     import kahuna_rs
 
@@ -97,6 +100,35 @@ class KahunaRsTest(unittest.TestCase):
             self.assertAlmostEqual(
                 kahuna_rs.nn_logit(prefixes[k], sizes, weights), a[0], delta=1e-4
             )
+
+    @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
+    def test_logged_values_align_with_positions(self):
+        from lab import nn_data
+        from lab.tournament import play_game
+
+        game = play_game(("rs:iterations=100", "greedy", 3, 0, True))["game"]
+        values = game["values"]
+        searched = {d["t"]: d for d in game["decisions"]}
+        self.assertEqual([t for t, _ in values], sorted(searched))
+        for t, v in values:
+            # The chosen action's mean reward in [-1, 1], as a win rate.
+            stats = {a: r for a, _, r in searched[t]["stats"]}
+            self.assertAlmostEqual(v, (stats[game["actions"][t]] + 1) / 2, delta=1e-3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = f"{tmp}/game.jsonl"
+            with open(path, "w") as f:
+                f.write(json.dumps(game) + "\n")
+            data = nn_data.build([path])
+            search, mover = data["search"], data["mover"]
+            have = [k for k in range(len(search)) if search[k] == search[k]]
+            self.assertEqual(len(have), len(values))
+            for k, (t, v) in zip(have, values, strict=True):
+                self.assertAlmostEqual(float(search[k]), v, places=5)
+                self.assertEqual(mover[k], searched[t]["p"])
+            # A value off a decision (here a chance outcome) fails the check.
+            game["values"] = [[0, 0.5]]
+            with self.assertRaises(AssertionError):
+                nn_data.search_values(game, len(search))
 
     def test_seconds_budget_stops_early(self):
         s = check.state_after(check.positions([_random_game(0)], 1, seed=2)[0])

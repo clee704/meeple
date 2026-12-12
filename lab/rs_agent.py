@@ -94,11 +94,15 @@ class RSAgent(Agent):
         )
         self.last_root: Node | None = None
         self.last_iterations = 0
+        # The chosen root action's mean reward as a win rate for the mover,
+        # (mean + 1) / 2 with draws at 0.5; None after a forced move.
+        self.last_value: float | None = None
 
     def select_action(self, state: KahunaState, rng) -> int:
         # Reset so a forced move does not leave the previous decision's
         # root for the tournament log.
         self.last_root = None
+        self.last_value = None
         legal = state.legal_actions()
         if len(legal) == 1:
             return legal[0]
@@ -111,5 +115,7 @@ class RSAgent(Agent):
         for a, visits, reward in stats:
             child = root.children[_player_key(me, a, me)] = Node(me)
             child.visits, child.reward = visits, reward
+            if a == action and visits:
+                self.last_value = (reward / visits + 1) / 2
         self.last_root = root
         return action

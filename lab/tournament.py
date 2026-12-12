@@ -10,7 +10,11 @@ Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
 state (chance outcomes included, so the game replays exactly) and, for each
-searched decision, the root's visits and mean reward per legal action.
+searched decision, the root's visits and mean reward per legal action. For
+`rs:` agents it adds `values`, [action index, value] per searched decision:
+the chosen root action's mean reward as the mover's win rate in [0, 1]
+(`RSAgent.last_value`). `commit` is `--commit`, else `git rev-parse --short
+HEAD`, else null.
 """
 
 import argparse
@@ -19,6 +23,7 @@ import math
 import multiprocessing as mp
 import os
 import random
+import subprocess
 import time
 
 from lab import _env  # noqa: F401
@@ -98,6 +103,7 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
     calls = {0: 0, 1: 0}
     actions: list[int] = []
     decisions: list[dict] = []
+    values: list[list] = []
     s = KahunaGame().new_initial_state()
     while not s.is_terminal():
         p = s.current_player()
@@ -114,6 +120,8 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
             calls[p] += 1
             if log and getattr(agent, "last_root", None) is not None:
                 decisions.append(_root_stats(s, agent, len(actions)))
+            if log and getattr(agent, "last_value", None) is not None:
+                values.append([len(actions), round(agent.last_value, 4)])
         actions.append(action)
         s = s.apply_action(action)
     w = s.winner()
@@ -139,6 +147,7 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
             "scores": list(s.scores),
             "actions": actions,
             "decisions": decisions,
+            "values": values,
         }
     return row
 
@@ -153,8 +162,29 @@ def wilson(successes: float, n: int, z: float = 1.96) -> tuple[float, float]:
     return (centre - half, centre + half)
 
 
+def git_commit() -> str | None:
+    """This checkout's short commit, or None without git or `.git`."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip() or None
+
+
 def run(
-    spec_a: str, spec_b: str, games: int, seed: int, workers: int, log_path: str | None = None
+    spec_a: str,
+    spec_b: str,
+    games: int,
+    seed: int,
+    workers: int,
+    log_path: str | None = None,
+    commit: str | None = None,
 ) -> dict:
     jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
     start = time.time()
@@ -168,6 +198,7 @@ def run(
             for row in pool.imap_unordered(play_game, jobs, chunksize=1):
                 game = row.pop("game", None)
                 if log and game:
+                    game["commit"] = commit
                     log.write(json.dumps(game) + "\n")
                     log.flush()
                 rows.append(row)
@@ -212,8 +243,12 @@ def main():
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--tag", default="")
     ap.add_argument("--log", default=None, help="append per-game records to this JSONL file")
+    ap.add_argument(
+        "--commit", default=None, help="code version for the log (default: git's short HEAD)"
+    )
     args = ap.parse_args()
-    out = run(args.a, args.b, args.games, args.seed, args.workers, args.log)
+    commit = args.commit or (git_commit() if args.log else None)
+    out = run(args.a, args.b, args.games, args.seed, args.workers, args.log, commit)
     if args.tag:
         out["tag"] = args.tag
     if args.log:

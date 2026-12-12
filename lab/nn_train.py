@@ -5,7 +5,11 @@ trained with AdamW and dropout on the training games and stopped on validation l
 Prints validation log-loss and accuracy for a constant (the training mean),
 the linear leaf (`lab/value.py`'s logit) and the net on the same positions,
 writes the weights for `lab/rs_agent.py`, then checks that the Rust forward
-pass agrees with the model.
+pass agrees with the model. `--target` picks the training label: `result`
+(the final result), `search` (the logged search value, else the result) or
+`mix` (their mean where a search value exists, else the result). Validation
+always scores against the final result, and also reports the logged search
+values themselves on the positions that have them.
 
     uv run --no-project --python 3.14 --with torch --with numpy --with $MAC \\
         python -m lab.nn_train lab/selfplay/nn-data.npz --hidden 64 64
@@ -72,13 +76,25 @@ def predict(model, x16: np.ndarray, batch=65536) -> np.ndarray:
     return np.concatenate(out)
 
 
-def train(x, y, train_idx, val_idx, sizes, args):
+def target(y: np.ndarray, search: np.ndarray, kind: str) -> np.ndarray:
+    """Training labels: the result, the search value or their mean, falling
+    back to the result where no search value was logged."""
+    if kind == "result":
+        return y
+    has = np.isfinite(search)
+    t = y.copy()
+    t[has] = search[has] if kind == "search" else (y[has] + search[has]) / 2
+    return t
+
+
+def train(x, y, train_idx, val_idx, sizes, args, label=None):
     epochs, lr, batch, patience, seed = args.epochs, args.lr, args.batch, args.patience, args.seed
     torch.manual_seed(seed)
     model = mlp(sizes, args.dropout)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=args.wd)
     sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, factor=0.3, patience=1)
     loss_fn = nn.BCEWithLogitsLoss()
+    label = y if label is None else label
     xv, yv = x[val_idx], y[val_idx]
     best, best_state, bad = math.inf, None, 0
     rng = np.random.default_rng(seed)
@@ -88,7 +104,7 @@ def train(x, y, train_idx, val_idx, sizes, args):
         for i in range(0, len(order), batch):
             idx = np.sort(order[i : i + batch])
             xb = torch.from_numpy(x[idx].astype(np.float32))
-            yb = torch.from_numpy(y[idx])
+            yb = torch.from_numpy(label[idx])
             opt.zero_grad()
             loss_fn(model(xb).squeeze(1), yb).backward()
             opt.step()
@@ -144,6 +160,12 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--wd", type=float, default=0.02, help="AdamW weight decay")
     ap.add_argument("--dropout", type=float, default=0.6)
+    ap.add_argument(
+        "--target",
+        choices=("result", "search", "mix"),
+        default="result",
+        help="training label; validation always uses the result",
+    )
     ap.add_argument("--out", default=str(NN_WEIGHTS))
     ap.add_argument(
         "--globs", nargs="*", default=list(DEFAULT_GLOBS), help="logs for the Rust check"
@@ -155,9 +177,17 @@ def main():
     d = np.load(args.data)
     x, y, val = d["x"], d["y"], d["val"]
     train_idx, val_idx = np.flatnonzero(~val), np.flatnonzero(val)
-    print(f"train {len(train_idx)} positions, validation {len(val_idx)}")
+    # Datasets built before search values were logged have no `search`.
+    search = d["search"] if "search" in d else np.full(len(y), np.nan, dtype=np.float32)
+    has = np.isfinite(search)
+    print(
+        f"train {len(train_idx)} positions, validation {len(val_idx)}; "
+        f"search values on {has[train_idx].sum()} train, {has[val_idx].sum()} validation; "
+        f"target {args.target}"
+    )
     sizes = [x.shape[1], *args.hidden, 1]
-    model = train(x, y, train_idx, val_idx, sizes, args)
+    label = target(y, search, args.target).astype(np.float32)
+    model = train(x, y, train_idx, val_idx, sizes, args, label)
 
     yv = y[val_idx]
     preds = {
@@ -175,6 +205,15 @@ def main():
     )
     for name, r in rows.items():
         print(f"| {name} | " + " | ".join(f"{v:.4f}" for v in r) + " |")
+    sv = has[val_idx]
+    if sv.any():
+        net = list(preds.values())[-1]
+        print(
+            f"validation positions with a search value ({sv.sum()}): "
+            "search log-loss {:.4f} accuracy {:.4f}; net {:.4f} {:.4f}".format(
+                *metrics(search[val_idx][sv], yv[sv]), *metrics(net[sv], yv[sv])
+            )
+        )
     save_nn(args.out, model, sizes)
     worst = check_rust(model, args.out, args.globs)
     print(f"wrote {args.out}; Rust vs torch max |logit diff| {worst:.2e}")
