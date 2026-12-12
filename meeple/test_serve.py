@@ -225,6 +225,33 @@ def test_creator_can_pick_their_seat(client):
     assert resp.status_code == 422
 
 
+def test_opponent_choice_reaches_the_store(store):
+    # A plain store offers no opponents, so the lobby shows no choice and any
+    # requested opponent is unknown.
+    client = TestClient(create_app(store, frontend_dist=None))
+    games = {g["game_id"]: g for g in client.get("/api/games").json()}
+    assert games["kahuna"]["opponents"] == []
+    resp = client.post("/api/matches", json={"game_id": "kahuna", "opponent": "x"})
+    assert resp.status_code == 422
+
+    chosen = []
+
+    class _Store(MatchStore):
+        def create(self, game_id, seed=None, creator_seat=0, opponent=None):
+            result = super().create(game_id, seed, creator_seat, opponent)
+            chosen.append(opponent)
+            return result
+
+    client = TestClient(create_app(_Store(opponents=["a", "b"]), frontend_dist=None))
+    games = {g["game_id"]: g for g in client.get("/api/games").json()}
+    assert games["kahuna"]["opponents"] == ["a", "b"]
+    _create(client, game_id="kahuna", opponent="b")
+    _create(client, game_id="kahuna")
+    assert chosen == ["b", None]
+    resp = client.post("/api/matches", json={"game_id": "kahuna", "opponent": "c"})
+    assert resp.status_code == 422
+
+
 def test_history_names_the_faceup_card_taken(client):
     created = _create(client, game_id="kahuna")
     match_id, token0 = created["match_id"], created["token"]

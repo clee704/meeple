@@ -37,10 +37,10 @@ export function listGames(): Promise<GameInfo[]> {
   return request('/api/games')
 }
 
-export async function createMatch(gameId: string, seat = 0): Promise<Session> {
+export async function createMatch(gameId: string, seat = 0, opponent?: string): Promise<Session> {
   const r = await post<{ match_id: string; game_id: string; seat: number; token: string; join_code: string }>(
     '/api/matches',
-    { game_id: gameId, seat },
+    opponent === undefined ? { game_id: gameId, seat } : { game_id: gameId, seat, opponent },
   )
   // A server that predates the seat field ignores it and seats you at 0.
   // Refuse to enter the match in the wrong color — fail loudly instead.

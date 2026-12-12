@@ -1,12 +1,13 @@
 """Play Kahuna in the browser against a lab agent.
 
     uv run --no-project --python 3.14 --with fastapi --with uvicorn \\
-      python -m lab.play [--agent SPEC] [--port 8000] [--host 127.0.0.1]
+      python -m lab.play [--agent NAME_OR_SPEC ...] [--port 8000] [--host 127.0.0.1]
 
-Serves meeple's web UI from `frontend/dist`. Every match created in the lobby
-gets the agent (a `lab.tournament` spec, default ISMCTS at 2 s per decision)
-in the other seat, named in the match screen by its `lab.versions` name (or
-the raw spec when it has none). The agent searches in a worker thread on the
+Serves meeple's web UI from `frontend/dist`. The lobby offers the given agents
+(`lab.versions` names or `lab.tournament` specs; repeat `--agent`, the first is
+the default) as opponents, and every match created there gets the chosen one
+in the other seat, named in the match screen by its version name (or the raw
+spec when it has none). The agent searches in a worker thread on the
 immutable state, and its move is applied back on the event loop, so all store
 mutations stay on one thread as meeple/web/app.py requires.
 """
@@ -26,25 +27,31 @@ from lab import (
     _env,  # noqa: F401
     versions,
 )
-from lab.tournament import make_agent
+from lab.tournament import make_agent, resolve
 from meeple.ai.base import Agent
 from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
 
+DEFAULT_AGENTS = ["nn2-search-20k-c2", "nn1-20k-c2", "fit-20k-c2", "fit-2k-c1", "greedy"]
+
 
 @dataclass
 class BotStore(MatchStore):
-    spec: str = ""
-    name: str = ""  # shown to the human as their opponent
+    # opponent name (shown to the human and offered in the lobby) -> spec
+    specs: dict[str, str] = field(default_factory=dict)
     # match_id -> (agent's seat, agent, rng)
     bots: dict[str, tuple[int, Agent, random.Random]] = field(default_factory=dict)
 
-    def create(self, game_id, seed=None, creator_seat=0):
-        match, token = super().create(game_id, seed, creator_seat)
-        _, seat, _ = self.join(match.join_code, name=self.name)
+    def __post_init__(self):
+        self.opponents = list(self.specs)
+
+    def create(self, game_id, seed=None, creator_seat=0, opponent=None):
+        match, token = super().create(game_id, seed, creator_seat, opponent)
+        name = opponent or self.opponents[0]
+        _, seat, _ = self.join(match.join_code, name=name)
         self.bots[match.match_id] = (
             seat,
-            make_agent(self.spec),
+            make_agent(self.specs[name]),
             random.Random(secrets.randbits(64)),
         )
         return match, token
@@ -74,7 +81,11 @@ async def _play_bots(store: BotStore) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--agent", default="ismcts:iterations=1000000,seconds=2")
+    ap.add_argument(
+        "--agent",
+        action="append",
+        help="opponent offered in the lobby (repeatable; first is the default)",
+    )
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args()
@@ -82,9 +93,11 @@ def main() -> None:
     import meeple.games  # noqa: F401  registers Kahuna and its web view
 
     started = time.strftime("%Y-%m-%dT%H:%M:%S")
-    name = versions.name(args.agent, started) or args.agent
-    store = BotStore(spec=args.agent, name=name)
-    make_agent(args.agent)  # fail on a bad spec before serving
+    specs = {}
+    for agent in args.agent or DEFAULT_AGENTS:
+        make_agent(agent)  # fail on a bad name or spec before serving
+        specs[versions.name(resolve(agent), started) or agent] = agent
+    store = BotStore(specs=specs)
     app = create_app(store)
 
     @asynccontextmanager
@@ -94,8 +107,8 @@ def main() -> None:
         task.cancel()
 
     app.router.lifespan_context = lifespan
-    shown = name if name == args.agent else f"{name} ({args.agent})"
-    print(f"Agent {shown}; open http://{args.host}:{args.port}")
+    shown = ", ".join(n if n == s else f"{n} ({s})" for n, s in specs.items())
+    print(f"Opponents {shown}; open http://{args.host}:{args.port}")
     uvicorn.run(app, host=args.host, port=args.port)
 
 

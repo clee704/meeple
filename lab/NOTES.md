@@ -17,13 +17,15 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tournament ismcts ismcts --games 10 --log lab/selfplay/x.jsonl
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
-Play the AI in the browser (meeple's web UI; the agent takes the other seat
-of every match created in the lobby, and the match screen shows its version
-name), and pit the LLM player against it:
+Play the AI in the browser (meeple's web UI; the lobby offers a select of
+opponents, by default `nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`,
+`fit-2k-c1` and `greedy`, or the names or specs given by repeated `--agent`,
+first as default; the chosen one takes the other seat and the match screen
+shows its name), and pit the LLM player against it:
 
     uv run --no-project --python 3.14 --with fastapi --with uvicorn \
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
-      python -m lab.play --agent nn2-search-20k-c2 --host 0.0.0.0
+      python -m lab.play --host 0.0.0.0
     python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
 
 After rebuilding a wheel, add `--reinstall-package kahuna-rs` to `uv run`

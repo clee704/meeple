@@ -79,15 +79,16 @@ def create_app(
             # Lobby seat labels (e.g. Kahuna Black/White) ride along from
             # the game view, so the frontend needs no per-game map of its own.
             info["seat_names"] = registry.make_view(info["game_id"]).seat_names()
+            info["opponents"] = store.opponents
         return games
 
     @app.post("/api/matches", status_code=201)
     async def create_match(req: CreateMatchRequest) -> dict:
         try:
-            match, token = store.create(req.game_id, creator_seat=req.seat)
+            match, token = store.create(req.game_id, creator_seat=req.seat, opponent=req.opponent)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e)) from None
-        except ValueError as e:  # seat out of range for this game
+        except ValueError as e:  # seat out of range, or unknown opponent
             raise HTTPException(status_code=422, detail=str(e)) from None
         return {
             "match_id": match.match_id,

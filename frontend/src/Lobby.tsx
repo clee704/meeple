@@ -12,6 +12,8 @@ export function Lobby({
 }) {
   const [games, setGames] = useState<GameInfo[]>([])
   const [code, setCode] = useState('')
+  // Chosen opponent per game; unset means the server's default (the first).
+  const [opponents, setOpponents] = useState<Record<string, string>>({})
   const [pending, setPending] = useState<'create' | 'join' | null>(null)
   const pendingRef = useRef(false)
 
@@ -34,7 +36,9 @@ export function Lobby({
   const create = async (gameId: string, seat = 0) => {
     if (!beginSubmit('create')) return
     try {
-      const session = await createMatch(gameId, seat)
+      const offered = games.find((g) => g.game_id === gameId)?.opponents ?? []
+      const opponent = offered.length > 0 ? (opponents[gameId] ?? offered[0]) : undefined
+      const session = await createMatch(gameId, seat, opponent)
       playSound('created')
       onEnter(session, true)
     } catch (e) {
@@ -62,11 +66,33 @@ export function Lobby({
       <div className="game-list">
         {games.map((g) => {
           const names = g.seat_names
+          const offered = g.opponents ?? []
+          const picker = offered.length > 0 && (
+            <select
+              aria-label="Opponent"
+              value={opponents[g.game_id] ?? offered[0]}
+              disabled={pending !== null}
+              onChange={(e) => setOpponents({ ...opponents, [g.game_id]: e.target.value })}
+            >
+              {offered.map((o) => (
+                <option key={o} value={o}>
+                  vs {o}
+                </option>
+              ))}
+            </select>
+          )
           if (!names) {
-            return (
+            const button = (
               <button key={g.game_id} disabled={pending !== null} onClick={() => create(g.game_id)}>
                 {g.game_id} <span className="dim">({g.num_players}p)</span>
               </button>
+            )
+            if (!picker) return button
+            return (
+              <div key={g.game_id} className="game-entry">
+                {button}
+                {picker}
+              </div>
             )
           }
           // Named seats: one button per seat, seat 0 (the first mover) first.
@@ -82,6 +108,7 @@ export function Lobby({
                   {seat === 0 && <span className="dim"> · moves first</span>}
                 </button>
               ))}
+              {picker}
             </div>
           )
         })}
