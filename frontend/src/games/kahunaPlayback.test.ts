@@ -152,15 +152,32 @@ describe('beatsFor', () => {
 
   it.each([
     {
+      // The supply ran out at the third scoring, so your last final turn
+      // ends with a skip, and the final scoring ends the game.
       ending: 'the final scoring',
       end: 'final' as const,
-      move: drawBlind(ME),
-      before: observation(),
-      after: observation({ scores: [3, 1], round_points: [[1, 0], [2, 0], [0, 1]] }),
+      move: { actor: ME, meta: { kind: 'skip' } },
+      before: observation({
+        face_up: [null, null, null],
+        pile_count: 0,
+        scores: [3, 0],
+        scoring_count: 3,
+        round_points: [[1, 0], [2, 0]],
+        final_turns_remaining: 1,
+      }),
+      after: observation({
+        face_up: [null, null, null],
+        pile_count: 0,
+        scores: [3, 1],
+        scoring_count: 3,
+        round_points: [[1, 0], [2, 0], [0, 1]],
+        final_turns_remaining: 0,
+      }),
     },
     {
       // Your take of the last face-up card scores the first round, and the
-      // opponent has no bridge left.
+      // opponent has no bridge left. The game ends before the reshuffled
+      // pile is dealt.
       ending: 'a knockout right after a scoring',
       end: 'premature' as const,
       move: takeFaceup(ME, 1, 'BARI'),
@@ -175,8 +192,8 @@ describe('beatsFor', () => {
         bridges: [ME, null],
         control: { ALOA: ME, BARI: null, COCO: null },
         hand: ['BARI', 'COCO'],
-        face_up: ['ALOA', null, null],
-        pile_count: 0,
+        face_up: [null, null, null],
+        pile_count: 1,
         scores: [1, 0],
         scoring_count: 1,
         round_points: [[1, 0]],
