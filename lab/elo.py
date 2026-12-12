@@ -9,6 +9,9 @@ are skipped.
 Fit: Bradley-Terry maximum likelihood on the Elo scale, one virtual draw added
 to every pair that played, `greedy` anchored at 1000; the interval is 1.96
 standard errors from the inverse Fisher information with the anchor fixed.
+The last line checks the ratings against the games: a pair can contradict
+them only if it lies on a cycle of played pairs, so a ladder of single
+matches always fits.
 """
 
 import argparse
@@ -94,6 +97,24 @@ def fit(pairs: dict, anchor: str = ANCHOR) -> dict:
     return {n: (ANCHOR_ELO + r[i], half[i]) for n, i in idx.items()}
 
 
+def misfit(pairs: dict, ratings: dict) -> tuple[float, int, list]:
+    """Pearson chi-squared of the games against `ratings`, its degrees of freedom
+    (the number of independent cycles of played pairs), and the pairs scoring
+    more than 2 standard errors from their rating gap as (a, b, games, score,
+    expected), worst first."""
+    chi2, off = 0.0, []
+    for (a, b), (n, s) in pairs.items():
+        if a not in ratings:
+            continue
+        p = 1 / (1 + 10 ** (-(ratings[a][0] - ratings[b][0]) / 400))
+        z = (s - n * p) / np.sqrt(n * p * (1 - p))
+        chi2 += z * z
+        if abs(z) > 2:
+            off.append((abs(z), (a, b, n, s / n, p)))
+    rated = sum(a in ratings for a, _ in pairs)
+    return chi2, rated - len(ratings) + 1, [row for _, row in sorted(off, reverse=True)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--specs", action="store_true", help="list the raw specs behind each name")
@@ -110,6 +131,10 @@ def main():
     print("|---|---:|---:|---:|---:|")
     for n, (elo, half) in sorted(ratings.items(), key=lambda kv: -kv[1][0]):
         print(f"| {n} | {elo:.0f} | {half:.0f} | {games[n]} | {len(opps[n])} |")
+    chi2, df, off = misfit(pairs, ratings)
+    print(f"\nFit: chi-squared {chi2:.1f} on {df} degrees of freedom.")
+    for a, b, n, score, p in off:
+        print(f"{a} vs {b}: {score:.3f} over {n} games, expected {p:.3f}")
     rest = sorted(set(specs) - set(ratings))
     if rest:
         print(f"\nNot connected to {ANCHOR}: " + ", ".join(rest))
