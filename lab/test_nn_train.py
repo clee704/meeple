@@ -8,9 +8,11 @@ torch or the kahuna_rs wheel.
 import importlib.util
 import json
 import os
+import stat
 import tempfile
 import unittest
 import zlib
+from unittest import mock
 
 from lab._env import have_kahuna_rs
 
@@ -23,6 +25,7 @@ if HAVE_DEPS:
     # lab._env stubs torch when it is missing; the stub has no `nn`.
     HAVE_DEPS = hasattr(torch, "nn")
 if HAVE_DEPS:
+    from lab import nn_train
     from lab.nn_train import PARITY, check_rust, mlp, publish, save_nn
     from lab.tournament import play_game
 
@@ -64,10 +67,20 @@ class CheckRustTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no validation"):
             self.check(8, globs=[os.path.join(self.dir, "none-*.jsonl")])
 
-    def test_nan_net_not_published(self):
+    def test_nan_logit_rejected(self):
         model, sizes = self.model(8)
         with torch.no_grad():
             model[-1].bias.fill_(float("nan"))
+        path = os.path.join(self.dir, "net.bin")
+        save_nn(path, model, sizes)
+        with self.assertRaisesRegex(ValueError, "non-finite logit"):
+            check_rust(model, path, [self.log])
+
+    def test_non_finite_weight_not_published(self):
+        # One -inf input weight can leave every checked logit finite.
+        model, sizes = self.model(8)
+        with torch.no_grad():
+            model[0].weight[0, 11] = float("-inf")
         out = os.path.join(self.dir, "net.bin")
         with open(out, "wb") as f:
             f.write(b"old")
@@ -77,16 +90,42 @@ class CheckRustTest(unittest.TestCase):
             self.assertEqual(f.read(), b"old")
         self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin"])
 
-    def test_publish_leaves_other_runs_staging_alone(self):
+    def test_overlapping_publishes_keep_their_own_weights(self):
+        out = os.path.join(self.dir, "net.bin")
+        first, sizes = self.model(8)
+        second, _ = self.model(8)
+        with torch.no_grad():
+            second[-1].bias.add_(1.0)
+        check, started = nn_train.check_rust, []
+
+        def overlapping(model, path, globs):
+            # A second run publishes while the first is inside its check.
+            if not started:
+                started.append(path)
+                publish(second, sizes, out, globs)
+            return check(model, path, globs)
+
+        with mock.patch.object(nn_train, "check_rust", overlapping):
+            self.assertLess(publish(first, sizes, out, [self.log]), PARITY)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin"])
+        want = os.path.join(self.dir, "want.bin")
+        save_nn(want, first, sizes)
+        with open(out, "rb") as f, open(want, "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_publish_keeps_the_net_readable(self):
         model, sizes = self.model(8)
         out = os.path.join(self.dir, "net.bin")
-        # What a concurrent run under the old fixed staging name would write.
-        with open(out + ".new", "wb") as f:
-            f.write(b"other run")
-        self.assertLess(publish(model, sizes, out, [self.log]), PARITY)
-        with open(out + ".new", "rb") as f:
-            self.assertEqual(f.read(), b"other run")
-        self.assertEqual(sorted(os.listdir(self.dir)), ["games.jsonl", "net.bin", "net.bin.new"])
+        with open(out, "wb"):
+            pass
+        os.chmod(out, 0o640)
+        publish(model, sizes, out, [self.log])
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o640)
+        os.remove(out)
+        publish(model, sizes, out, [self.log])
+        umask = os.umask(0)
+        os.umask(umask)
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o666 & ~umask)
 
 
 if __name__ == "__main__":

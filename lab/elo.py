@@ -3,7 +3,8 @@
     uv run --no-project --python 3.14 --with numpy python -m lab.elo [--specs]
 
 Names come from `lab.versions.name()` at each run's start time (`when - wall_sec`);
-unnamed agents (time budgets, `ismcts:`, `rules:`, `llm:`) are skipped.
+unnamed agents (time budgets, nets not in `NETS`, `ismcts:`, `rules:`, `llm:`)
+are skipped.
 
 Fit: Bradley-Terry maximum likelihood on the Elo scale, one virtual draw added
 to every pair that played, `greedy` anchored at 1000; the interval is 1.96
