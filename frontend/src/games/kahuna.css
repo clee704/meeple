@@ -275,6 +275,13 @@ button.pile:disabled {
   }
 }
 
+/* The same lifted glow, held still while an opponent play is revealed;
+   switching to .drawn afterwards starts the settle animation. */
+.card.drawn-held {
+  box-shadow: 0 0 0 3px var(--accent);
+  translate: 0 -8px;
+}
+
 .kahuna-board-row {
   display: flex;
   gap: 1.25rem;

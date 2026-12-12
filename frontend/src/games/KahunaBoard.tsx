@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useConfirm } from '../Confirm'
 import { Overlay } from '../Overlay'
 import { playSound } from '../sound'
@@ -28,12 +28,6 @@ interface KahunaObservation {
 interface KahunaMeta {
   islands: string[]
   bridges: [string, string][]
-}
-
-// What the board drawing needs — held back while a reveal overlay is up.
-interface BoardSnap {
-  bridges: (number | null)[]
-  control: Record<string, number | null>
 }
 
 // Island positions, hand-placed to match meeple/games/kahuna/board.svg;
@@ -136,6 +130,25 @@ function recentTurns(history: HistoryEntry[]): HistoryEntry[] {
 
 // Score-sheet row labels: rounds 1 and 2, then the final scoring.
 const roundLabel = (i: number) => (i === 2 ? 'Final round' : 'Round ' + (i + 1))
+
+// A one-shot cue (an opponent draw, a round score) that waits while `held`,
+// i.e. while an opponent play is still being revealed, so it never shows
+// ahead of the moves that came before it. Once shown it stays up for `ms`,
+// even if a later reveal starts.
+function useHeldCue<T>(held: boolean, ms: number): [T | null, (value: T) => void] {
+  const [cue, setCue] = useState<{ value: T; shownAt: number | null } | null>(null)
+  useEffect(() => {
+    if (!cue) return
+    if (cue.shownAt === null) {
+      if (!held) setCue({ value: cue.value, shownAt: Date.now() })
+      return
+    }
+    const t = setTimeout(() => setCue(null), Math.max(0, cue.shownAt + ms - Date.now()))
+    return () => clearTimeout(t)
+  }, [cue, held, ms])
+  const show = useCallback((value: T) => setCue({ value, shownAt: null }), [])
+  return [cue && cue.shownAt !== null ? cue.value : null, show]
+}
 
 export function KahunaBoard({
   observation,
@@ -334,9 +347,6 @@ export function KahunaBoard({
   // keeps its button live and explains what is missing on tap.)
   const canPlay = optionsByPos.size > 0
   const canDraw = Boolean(drawBlind) || byKind('take_faceup').length > 0
-  const round = Math.min(obs.scoring_count + 1, 3)
-  const discardCount =
-    obs.discard.length + obs.my_hidden_discards.length + obs.opponent_hidden_discard_count
 
   // A real game end — a forfeit carries no points and the HUD verdict
   // already covers it — shows the persistent score sheet below the hand.
@@ -362,20 +372,18 @@ export function KahunaBoard({
   // looked BEFORE them. Only the head entry's overlay shows, for a full 3s
   // from the moment it reaches the head, so successive plays are announced
   // strictly one at a time in order (a later play can't bleed into an
-  // earlier one's overlay). The board holds the head's pre-play state and
-  // animates that whole play's board changes as one step when it clears.
+  // earlier one's overlay). The table (board, supply, opponent's hand,
+  // scores) holds the head's pre-play state and animates that whole play's
+  // changes as one step when it clears.
   interface Reveal {
     cards: string[]
-    before: BoardSnap
+    before: KahunaObservation
     shownAt: number // when this entry reached the head of the queue
   }
   const [queue, setQueue] = useState<Reveal[]>([])
   // Enqueued during render (the "adjust state when props change" pattern),
   // so no frame ever paints the post-play board before the hold applies.
-  const [tracked, setTracked] = useState({
-    len: history.length,
-    board: { bridges: obs.bridges, control: obs.control } as BoardSnap,
-  })
+  const [tracked, setTracked] = useState({ len: history.length, obs })
   if (tracked.len !== history.length) {
     const added = history.slice(tracked.len)
     // A poll/action response can batch an opponent's move together with your
@@ -391,9 +399,9 @@ export function KahunaBoard({
       .filter((h) => h.meta.kind === 'place' || h.meta.kind === 'remove')
       .flatMap((h) => h.meta.spend as string[])
     if (cards.length > 0) {
-      setQueue((q) => [...q, { cards, before: tracked.board, shownAt: Date.now() }])
+      setQueue((q) => [...q, { cards, before: tracked.obs, shownAt: Date.now() }])
     }
-    setTracked({ len: history.length, board: { bridges: obs.bridges, control: obs.control } })
+    setTracked({ len: history.length, obs })
   }
   useEffect(() => {
     if (queue.length === 0) return
@@ -413,16 +421,25 @@ export function KahunaBoard({
   useEffect(() => {
     if (revealActive) setSel({ mode: 'idle' })
   }, [revealActive])
-  // Interaction is locked during a reveal; only the drawing is held back.
-  const shownBoard = queue[0]?.before ?? { bridges: obs.bridges, control: obs.control }
+  // Interaction is locked during a reveal. Everything public is held back,
+  // so the opponent's later draw (face-up row, pile, hand count) or a
+  // round's score can't show before the play is revealed.
+  const table = queue[0]?.before ?? obs
+  const round = Math.min(table.scoring_count + 1, 3)
+  const discardCount =
+    table.discard.length + table.my_hidden_discards.length + table.opponent_hidden_discard_count
 
   // New history entries also drive sounds (both players' plays/discards)
   // and the opponent-draw cue: a ghost of the taken card rising off its
   // face-up slot (or a face-down ghost off the pile), plus the new card
   // sliding into the opponent's hand — a draw is otherwise easy to miss.
-  const [oppDraw, setOppDraw] = useState<
-    { kind: 'blind'; at: number } | { kind: 'faceup'; slot: number; card: string; at: number } | null
-  >(null)
+  // The draw ends their turn, so its cue (and sound) waits for the reveal.
+  const [oppDraw, showOppDraw] = useHeldCue<
+    { kind: 'blind'; at: number } | { kind: 'faceup'; slot: number; card: string; at: number }
+  >(revealActive, 2000)
+  useEffect(() => {
+    if (oppDraw) playSound('draw')
+  }, [oppDraw])
   const heardLen = useRef(history.length)
   useEffect(() => {
     const added = history.slice(heardLen.current)
@@ -434,10 +451,10 @@ export function KahunaBoard({
     if (added.some((h) => h.actor !== seat && (h.meta.kind === 'place' || h.meta.kind === 'remove')))
       playSound('play')
     if (added.some((h) => h.actor !== seat && h.meta.kind === 'discard')) playSound('discard')
-    // A draw sounds for both players (a draw is a single action per turn,
-    // so there is no per-batch dedup to worry about); the floating-card
-    // visual cue below stays opponent-only.
-    if (added.some((h) => h.meta.kind === 'draw_blind' || h.meta.kind === 'take_faceup'))
+    // Your own draw sounds at once (a draw is a single action per turn, so
+    // there is no per-batch dedup to worry about); the opponent's sounds
+    // with its cue.
+    if (added.some((h) => h.actor === seat && (h.meta.kind === 'draw_blind' || h.meta.kind === 'take_faceup')))
       playSound('draw')
     const draw = added.find(
       (h) => h.actor !== seat && (h.meta.kind === 'draw_blind' || h.meta.kind === 'take_faceup'),
@@ -450,10 +467,8 @@ export function KahunaBoard({
         : typeof draw.meta.card === 'string'
           ? { kind: 'faceup' as const, slot: draw.meta.slot as number, card: draw.meta.card, at }
           : null
-    if (!cue) return
-    setOppDraw(cue)
-    setTimeout(() => setOppDraw((cur) => (cur?.at === at ? null : cur)), 2000)
-  }, [history, seat])
+    if (cue) showOppDraw(cue)
+  }, [history, seat, showOppDraw])
 
   // Animate what just changed on the drawn board, so a play (or your own
   // move's cascade) is trackable: new bridges grow in, removed ones fade
@@ -463,14 +478,14 @@ export function KahunaBoard({
     added: number[]
     removed: { pos: number; owner: number }[]
   }>({ added: [], removed: [] })
-  const shownSig = shownBoard.bridges.map((b) => (b === null ? '.' : b)).join('')
-  const prevShown = useRef(shownBoard)
+  const shownSig = table.bridges.map((b) => (b === null ? '.' : b)).join('')
+  const prevShown = useRef(table)
   useLayoutEffect(() => {
     const prev = prevShown.current
-    prevShown.current = shownBoard
+    prevShown.current = table
     const added: number[] = []
     const removed: { pos: number; owner: number }[] = []
-    shownBoard.bridges.forEach((b, pos) => {
+    table.bridges.forEach((b, pos) => {
       const before = prev.bridges[pos]
       if (before === null && b !== null) added.push(pos)
       else if (before !== null && b === null) removed.push({ pos, owner: before })
@@ -490,12 +505,16 @@ export function KahunaBoard({
   // running total over the board for a while. Rounds 1/2 score the moment
   // the deck runs out (scoring_count flips), but round 3's flip merely
   // starts the two final turns — its scoring only lands when the game
-  // ends, so the final overlay keys off `result` instead.
-  const [roundScore, setRoundScore] = useState<{
+  // ends, so the final overlay keys off `result` instead. The score lands
+  // with the draw that emptied the pile, so it waits for the reveal too.
+  const [roundScore, showRoundScore] = useHeldCue<{
     round: number
     delta: number[]
     total: number[]
-  } | null>(null)
+  }>(revealActive, 6000)
+  useEffect(() => {
+    if (roundScore) playSound(roundScore.round === 3 ? 'game-over' : 'round')
+  }, [roundScore])
   const prevScore = useRef({ count: obs.scoring_count, scores: obs.scores })
   const finalShown = useRef(result !== null) // reloading a finished game stays quiet
   useEffect(() => {
@@ -508,29 +527,28 @@ export function KahunaBoard({
       // verdict covers it.
       if (finalShown.current) return
       finalShown.current = true
-      playSound('game-over')
-      if (result.premature) return
+      if (result.premature) return void playSound('game-over')
       scored = { round: 3, delta: obs.scores.map((s, i) => s - prev.scores[i]), total: obs.scores }
     } else if (obs.scoring_count !== prev.count && obs.scoring_count < 3) {
-      playSound('round')
       scored = {
         round: obs.scoring_count,
         delta: obs.scores.map((s, i) => s - prev.scores[i]),
         total: obs.scores,
       }
     }
-    if (!scored) return
-    setRoundScore(scored)
-    setTimeout(() => setRoundScore(null), 6000)
-  }, [obs.scoring_count, obs.scores, result])
+    if (scored) showRoundScore(scored)
+  }, [obs.scoring_count, obs.scores, result, showRoundScore])
 
   // Flag cards that just entered your hand — a blind draw is easy to miss.
-  // Your hand is sorted, so the newcomer is found by multiset diff.
+  // Your hand is sorted, so the newcomer is found by multiset diff. The
+  // opponent usually replies within a second of your draw, so the flag
+  // holds while their play is revealed and settles only afterwards.
   const [justDrawn, setJustDrawn] = useState<number[]>([])
+  const handSig = obs.hand.join('|')
   const prevHand = useRef(obs.hand)
   useEffect(() => {
     const prev = prevHand.current
-    if (prev.join('|') === obs.hand.join('|')) return
+    if (prev.join('|') === handSig) return
     prevHand.current = obs.hand
     const rest = [...prev]
     const added: number[] = []
@@ -540,10 +558,14 @@ export function KahunaBoard({
       else added.push(i)
     })
     setJustDrawn(added)
-    if (added.length === 0) return
+    // Keyed on the contents: every poll brings a new (equal) hand array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handSig])
+  useEffect(() => {
+    if (justDrawn.length === 0 || revealActive) return
     const t = setTimeout(() => setJustDrawn([]), 2500)
     return () => clearTimeout(t)
-  }, [obs.hand])
+  }, [justDrawn, revealActive])
 
   // Island-label size in SVG user units, recomputed from the live screen
   // matrix so the rendered pixel size stays at the responsive target at any
@@ -571,9 +593,9 @@ export function KahunaBoard({
 
   // Contribute score / round to the shell's HUD (item 1); on phones the shell
   // tucks these into the kebab menu rather than wrapping the bar.
-  const black = obs.scores[0]
-  const white = obs.scores[1]
-  const finalTurns = obs.final_turns_remaining
+  const black = table.scores[0]
+  const white = table.scores[1]
+  const finalTurns = table.final_turns_remaining
   useEffect(() => {
     reportHud?.(
       <>
@@ -595,15 +617,15 @@ export function KahunaBoard({
       <div className="kahuna-opp-row">
         <h3>Opponent's hand</h3>
         <div className="kahuna-cards kahuna-opp">
-          {Array.from({ length: obs.opponent_hand_count }, (_, i) =>
-            oppDraw && i === obs.opponent_hand_count - 1 ? (
+          {Array.from({ length: table.opponent_hand_count }, (_, i) =>
+            oppDraw && i === table.opponent_hand_count - 1 ? (
               // The card the opponent just drew slides into their hand.
               <span key={`drawn-${oppDraw.at}`} className="card facedown drawn-in" />
             ) : (
               <span key={i} className="card facedown" />
             ),
           )}
-          {obs.opponent_hand_count === 0 && <span className="card empty"></span>}
+          {table.opponent_hand_count === 0 && <span className="card empty"></span>}
         </div>
       </div>
 
@@ -613,7 +635,7 @@ export function KahunaBoard({
             {bridges.map(([a, b], pos) => {
               const [x1, y1] = POS[a]
               const [x2, y2] = POS[b]
-              const owner = shownBoard.bridges[pos]
+              const owner = table.bridges[pos]
               const selected = selBridges.includes(pos)
               const active = !revealActive && (selected || canAdd(pos))
               const base =
@@ -682,7 +704,7 @@ export function KahunaBoard({
             })}
             {islands.map((island) => {
               const [x, y] = POS[island]
-              const controller = shownBoard.control[island]
+              const controller = table.control[island]
               return (
                 <g key={island}>
                   <circle
@@ -744,7 +766,7 @@ export function KahunaBoard({
           <div>
             <h3>Face-up</h3>
             <div className="kahuna-cards">
-              {obs.face_up.map((card, slot) => {
+              {table.face_up.map((card, slot) => {
                 const la = byKind('take_faceup').find((x) => x.meta.slot === slot)
                 const ghost = oppDraw?.kind === 'faceup' && oppDraw.slot === slot ? oppDraw : null
                 return (
@@ -774,19 +796,19 @@ export function KahunaBoard({
             </div>
           </div>
           <div>
-            <h3>Draw ({obs.pile_count})</h3>
+            <h3>Draw ({table.pile_count})</h3>
             <button
               className={drawSel === 'blind' ? 'pile selected' : 'pile'}
               aria-pressed={drawSel === 'blind'}
               disabled={revealActive || !drawBlind}
               onClick={() => toggleDrawSel('blind')}
-              aria-label={`draw pile, ${obs.pile_count} cards`}
+              aria-label={`draw pile, ${table.pile_count} cards`}
             >
               {oppDraw?.kind === 'blind' && (
                 // The opponent's blind draw floats off the pile, face down.
                 <span key={oppDraw.at} className="card facedown ghost-taken" />
               )}
-              {cardStack(obs.pile_count, () => 'card facedown')}
+              {cardStack(table.pile_count, () => 'card facedown')}
             </button>
           </div>
           <div>
@@ -807,7 +829,7 @@ export function KahunaBoard({
               className={[
                 'card',
                 selCards.includes(i) && 'selected',
-                justDrawn.includes(i) && 'drawn',
+                justDrawn.includes(i) && (revealActive ? 'drawn-held' : 'drawn'),
               ]
                 .filter(Boolean)
                 .join(' ')}
@@ -874,7 +896,7 @@ export function KahunaBoard({
       {/* Persistent end-of-game score sheet: the transient round overlays
           vanish after a few seconds, so once the game is over the totals
           and the per-round breakdown stay reviewable below the log. */}
-      {gameOver && (
+      {gameOver && !revealActive && (
         <div>
           <h3>Final score</h3>
           <table className="kahuna-score-table">
