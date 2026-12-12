@@ -73,18 +73,21 @@ describe('beatsFor', () => {
   })
 
   it('announces a scoring only after the discard and the draw that triggered it', () => {
-    // The opponent, at the hand limit, discards two cards face down and
-    // takes the last face-up card from an empty pile.
+    // You hold ALOA. The opponent, at the hand limit, discards two cards
+    // face down and takes the last face-up card from an empty pile.
+    const board = { bridges: [ME, OPP], control: { ALOA: ME, BARI: null, COCO: null } }
     const before = observation({
+      ...board,
       opponent_hand_count: 5,
       face_up: [null, 'BARI', null],
       pile_count: 0,
       discard: ['ALOA'],
       my_hidden_discards: ['COCO'],
     })
-    // The scoring reshuffles every discard into a new pile and deals a new
-    // face-up row.
+    // You win the round, and the reshuffle deals ALOA, COCO and the
+    // opponent's two discards: three face up, one into the pile.
     const after = observation({
+      ...board,
       opponent_hand_count: 4, // 5 - 2 discarded + 1 drawn
       face_up: ['ALOA', 'COCO', 'KAHU'],
       pile_count: 1,
@@ -113,14 +116,24 @@ describe('beatsFor', () => {
   })
 
   it("shows a skip's final scoring only after the play before it has settled", () => {
-    const before = observation({ scoring_count: 3, final_turns_remaining: 1 })
+    // The opponent's last final turn: the supply ran out at the third
+    // scoring, so their bridge and a skip end the game.
+    const before = observation({
+      bridges: [null, OPP, ME],
+      face_up: [null, null, null],
+      pile_count: 0,
+      scoring_count: 3,
+      round_points: [[0, 0], [0, 0]],
+      final_turns_remaining: 1,
+    })
     const after = observation({
-      bridges: [OPP, null],
+      ...before,
+      bridges: [OPP, OPP, ME],
+      control: { ALOA: OPP, BARI: null, COCO: null },
       opponent_hand_count: 2,
       discard: ['ALOA'],
-      scores: [0, 2],
-      scoring_count: 3,
-      round_points: [[0, 0], [0, 0], [0, 2]],
+      scores: [0, 1],
+      round_points: [[0, 0], [0, 0], [0, 1]],
       final_turns_remaining: 0,
     })
     const history = [place(OPP, 'ALOA'), { actor: OPP, meta: { kind: 'skip' } }]
@@ -128,7 +141,12 @@ describe('beatsFor', () => {
     const beats = beatsFor(history, 0, ME, before, after, 'final')
 
     expect(beats.map((b) => b.cue?.kind ?? null)).toEqual(['play', null, null])
-    expect(beats[1].snap).toMatchObject({ bridges: [OPP, null], scores: [0, 0], final_turns_remaining: 1 })
+    expect(beats[1].snap).toMatchObject({
+      bridges: [OPP, OPP, ME],
+      scores: [0, 0],
+      round_points: [[0, 0], [0, 0]],
+      final_turns_remaining: 1,
+    })
     expect(beats[2]).toMatchObject({ snap: after, historyLen: 2 })
   })
 
@@ -167,11 +185,27 @@ describe('useKahunaPlayback', () => {
   })
 
   it('holds the end of the game on the board before the verdict', () => {
-    const { result, rerender } = renderHook((p) => useKahunaPlayback(p), {
-      initialProps: props([], observation()),
+    // The opponent's last final turn, long after the supply ran out.
+    const lastTurn = observation({
+      bridges: [OPP, ME],
+      control: { ALOA: OPP, BARI: null, COCO: null },
+      face_up: [null, null, null],
+      pile_count: 0,
+      scores: [0, 1],
+      scoring_count: 3,
+      round_points: [[0, 1], [0, 0]],
+      final_turns_remaining: 1,
     })
-    const ended = observation({ scores: [1, 3], round_points: [[0, 1], [0, 0], [1, 2]], final_turns_remaining: 0 })
-    rerender(props([{ actor: OPP, meta: { kind: 'skip' } }], ended, { winner: 1, points: [1, 3] }))
+    const { result, rerender } = renderHook((p) => useKahunaPlayback(p), { initialProps: props([], lastTurn) })
+    // They skip, and the final scoring gives them a point for the island they hold.
+    const ended = observation({
+      ...lastTurn,
+      scores: [0, 2],
+      round_points: [[0, 1], [0, 0], [0, 1]],
+      final_turns_remaining: 0,
+    })
+    const end = { winner: OPP, points: [0, 2], premature: false }
+    rerender(props([{ actor: OPP, meta: { kind: 'skip' } }], ended, end))
 
     expect(result.current.presenting).toBe(true)
     act(() => vi.advanceTimersByTime(3900))
@@ -205,13 +239,22 @@ describe('useKahunaPlayback', () => {
   })
 
   it('keeps your face-down discards on the held board until the reshuffle shows', () => {
-    const before = observation({ face_up: [null, 'BARI', null], pile_count: 0, my_hidden_discards: ['COCO'] })
+    // The opponent builds and takes the last face-up card, which scores a
+    // tied round; the reshuffle deals the spent ALOA, your COCO and their
+    // two face-down discards.
+    const before = observation({
+      bridges: [null, ME],
+      face_up: [null, 'BARI', null],
+      pile_count: 0,
+      my_hidden_discards: ['COCO'],
+      opponent_hidden_discard_count: 2,
+    })
     const after = observation({
+      bridges: [OPP, ME],
       face_up: ['ALOA', 'COCO', 'KAHU'],
       pile_count: 1,
-      scores: [1, 0],
       scoring_count: 1,
-      round_points: [[1, 0]],
+      round_points: [[0, 0]],
     })
     const { result, rerender } = renderHook((p) => useKahunaPlayback(p), { initialProps: props([], before) })
 
