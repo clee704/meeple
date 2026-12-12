@@ -78,19 +78,33 @@ export function beatsFor(
     opponent_hand_count: played.opponent_hand_count - discards,
     opponent_hidden_discard_count: played.opponent_hidden_discard_count + discards,
   }
-  const drawn: KahunaObservation = {
-    ...after,
-    scores: before.scores,
-    scoring_count: before.scoring_count,
-    round_points: before.round_points,
-    final_turns_remaining: before.final_turns_remaining,
-  }
+  // An interim scoring reshuffles in the same action as the draw that
+  // triggers it (always a take of the last face-up card): a new pile and
+  // face-up row, an empty discard pile, no face-down discards. That lands
+  // with the score, so the draw shows on the old supply.
+  const reshuffled =
+    draw !== undefined && end !== 'final' && after.round_points.length > before.round_points.length
+  const drawn: KahunaObservation = reshuffled
+    ? {
+        ...discarded,
+        opponent_hand_count: discarded.opponent_hand_count + 1,
+        face_up: discarded.face_up.map((card, slot) => (slot === draw?.meta.slot ? null : card)),
+      }
+    : {
+        ...after,
+        scores: before.scores,
+        scoring_count: before.scoring_count,
+        round_points: before.round_points,
+        final_turns_remaining: before.final_turns_remaining,
+      }
 
   const beats: Beat[] = []
   if (plays > 0) {
     const historyLen = from + plays
     beats.push({ snap: before, cue: { kind: 'play', cards: spent }, ms: REVEAL_MS, historyLen })
-    beats.push({ snap: discards > 0 || draw ? played : after, cue: null, ms: SETTLE_MS, historyLen })
+    // A skip in the same update ends the turn, which can count down or end
+    // the final turns; that shows once the turn is over.
+    beats.push({ snap: played, cue: null, ms: SETTLE_MS, historyLen })
   }
   if (discards > 0) {
     const historyLen = from + plays + discards
@@ -108,7 +122,7 @@ export function beatsFor(
   if (end === 'final') hold(FINAL_HOLD_MS)
   // Your own knockout move: let its board animation finish before the verdict.
   else if (end === 'premature' && beats.length === 0) hold(SETTLE_MS)
-  else if (draw && after.round_points.length > before.round_points.length) hold(SCORE_HOLD_MS)
+  else if (reshuffled) hold(SCORE_HOLD_MS)
   return beats
 }
 
@@ -184,10 +198,9 @@ export function useKahunaPlayback({
   }, [presenting, reportPresenting])
 
   return {
-    // Your hand only changes on your own moves, which never wait.
-    shown: head
-      ? { ...head.snap, hand: observation.hand, my_hidden_discards: observation.my_hidden_discards }
-      : observation,
+    // Your hand only changes on your own moves, which never wait. Your
+    // face-down discards stay on the snapshot: a reshuffle clears them.
+    shown: head ? { ...head.snap, hand: observation.hand } : observation,
     cue: head?.cue ?? null,
     cueId: head?.id ?? '',
     presenting,

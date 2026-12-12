@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HistoryEntry } from '../types'
-import { beatsFor } from './kahunaPlayback'
+import { beatsFor, useKahunaPlayback } from './kahunaPlayback'
 import type { KahunaObservation } from './kahunaTypes'
+
+vi.mock('../sound', () => ({ playSound: vi.fn() }))
 
 const ME = 0
 const OPP = 1
@@ -70,21 +73,63 @@ describe('beatsFor', () => {
   })
 
   it('announces a scoring only after the discard and the draw that triggered it', () => {
-    const before = observation({ opponent_hand_count: 5, pile_count: 1, discard: ['BARI'] })
+    // The opponent, at the hand limit, discards two cards face down and
+    // takes the last face-up card from an empty pile.
+    const before = observation({
+      opponent_hand_count: 5,
+      face_up: [null, 'BARI', null],
+      pile_count: 0,
+      discard: ['ALOA'],
+      my_hidden_discards: ['COCO'],
+    })
+    // The scoring reshuffles every discard into a new pile and deals a new
+    // face-up row.
     const after = observation({
       opponent_hand_count: 4, // 5 - 2 discarded + 1 drawn
-      pile_count: 20, // the discards reshuffled into a new pile
+      face_up: ['ALOA', 'COCO', 'KAHU'],
+      pile_count: 1,
       scores: [1, 0],
       scoring_count: 1,
       round_points: [[1, 0]],
     })
+    const history = [discard(OPP), discard(OPP), takeFaceup(OPP, 1, 'BARI')]
 
-    const beats = beatsFor([discard(OPP), discard(OPP), drawBlind(OPP)], 0, ME, before, after, null)
+    const beats = beatsFor(history, 0, ME, before, after, null)
 
     expect(beats.map((b) => b.cue?.kind ?? null)).toEqual(['discard', 'draw', null])
     expect(beats[0].snap).toMatchObject({ opponent_hand_count: 3, opponent_hidden_discard_count: 2 })
-    expect(beats[1].snap).toMatchObject({ pile_count: 20, scores: [0, 0], round_points: [] })
+    // The card leaves the old supply; the new one only comes with the score.
+    expect(beats[1].snap).toMatchObject({
+      opponent_hand_count: 4,
+      face_up: [null, null, null],
+      pile_count: 0,
+      discard: ['ALOA'],
+      my_hidden_discards: ['COCO'],
+      opponent_hidden_discard_count: 2,
+      scores: [0, 0],
+      round_points: [],
+    })
     expect(beats[2].snap).toBe(after)
+  })
+
+  it("shows a skip's final scoring only after the play before it has settled", () => {
+    const before = observation({ scoring_count: 3, final_turns_remaining: 1 })
+    const after = observation({
+      bridges: [OPP, null],
+      opponent_hand_count: 2,
+      discard: ['ALOA'],
+      scores: [0, 2],
+      scoring_count: 3,
+      round_points: [[0, 0], [0, 0], [0, 2]],
+      final_turns_remaining: 0,
+    })
+    const history = [place(OPP, 'ALOA'), { actor: OPP, meta: { kind: 'skip' } }]
+
+    const beats = beatsFor(history, 0, ME, before, after, 'final')
+
+    expect(beats.map((b) => b.cue?.kind ?? null)).toEqual(['play', null, null])
+    expect(beats[1].snap).toMatchObject({ bridges: [OPP, null], scores: [0, 0], final_turns_remaining: 1 })
+    expect(beats[2]).toMatchObject({ snap: after, historyLen: 2 })
   })
 
   it('holds on the final scoring after your own last move, without replaying it', () => {
@@ -102,5 +147,77 @@ describe('beatsFor', () => {
     const history = [drawBlind(ME), place(OPP, 'ALOA'), drawBlind(OPP)]
 
     expect(beatsFor(history, 0, ME, observation(), observation(), null)).toEqual([])
+  })
+})
+
+describe('useKahunaPlayback', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const props = (history: HistoryEntry[], obs: KahunaObservation, result: Record<string, unknown> | null = null) => ({
+    history,
+    observation: obs,
+    seat: ME,
+    result,
+  })
+
+  it('holds the end of the game on the board before the verdict', () => {
+    const { result, rerender } = renderHook((p) => useKahunaPlayback(p), {
+      initialProps: props([], observation()),
+    })
+    const ended = observation({ scores: [1, 3], round_points: [[0, 1], [0, 0], [1, 2]], final_turns_remaining: 0 })
+    rerender(props([{ actor: OPP, meta: { kind: 'skip' } }], ended, { winner: 1, points: [1, 3] }))
+
+    expect(result.current.presenting).toBe(true)
+    act(() => vi.advanceTimersByTime(3900))
+    expect(result.current.presenting).toBe(true)
+    act(() => vi.advanceTimersByTime(100))
+    expect(result.current.presenting).toBe(false)
+  })
+
+  it('plays a move that arrives mid-replay only after the beats before it', () => {
+    const { result, rerender } = renderHook((p) => useKahunaPlayback(p), {
+      initialProps: props([], observation()),
+    })
+    const played = observation({ bridges: [OPP, null], opponent_hand_count: 2, discard: ['ALOA'] })
+    rerender(props([place(OPP, 'ALOA')], played))
+    act(() => vi.advanceTimersByTime(1000))
+
+    // The opponent's draw lands while their play is still on screen.
+    const drawn = observation({ ...played, opponent_hand_count: 3, pile_count: 9 })
+    rerender(props([place(OPP, 'ALOA'), drawBlind(OPP)], drawn))
+    expect(result.current.cue?.kind).toBe('play')
+
+    act(() => vi.advanceTimersByTime(2000))
+    expect(result.current.cue).toBeNull() // the board settling
+    act(() => vi.advanceTimersByTime(700))
+    expect(result.current.cue?.kind).toBe('draw')
+    // The draw's beat runs in full from when it reached the screen.
+    act(() => vi.advanceTimersByTime(1500))
+    expect(result.current.cue?.kind).toBe('draw')
+    act(() => vi.advanceTimersByTime(100))
+    expect(result.current.presenting).toBe(false)
+  })
+
+  it('keeps your face-down discards on the held board until the reshuffle shows', () => {
+    const before = observation({ face_up: [null, 'BARI', null], pile_count: 0, my_hidden_discards: ['COCO'] })
+    const after = observation({
+      face_up: ['ALOA', 'COCO', 'KAHU'],
+      pile_count: 1,
+      scores: [1, 0],
+      scoring_count: 1,
+      round_points: [[1, 0]],
+    })
+    const { result, rerender } = renderHook((p) => useKahunaPlayback(p), { initialProps: props([], before) })
+
+    rerender(props([place(OPP, 'ALOA'), takeFaceup(OPP, 1, 'BARI')], after))
+
+    expect(result.current.cue?.kind).toBe('play')
+    expect(result.current.shown.my_hidden_discards).toEqual(['COCO'])
   })
 })
