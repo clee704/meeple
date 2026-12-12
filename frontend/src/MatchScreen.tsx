@@ -333,16 +333,12 @@ export function MatchScreen({
   if (!env || !hudEnv) return <p className="dim">Loading…</p>
 
   // Both clocks come from the server (so they survive reloads) and tick
-  // locally between polls. A held HUD counts on from its own envelope, but
-  // never past the match's final time, nor its turn's if the match ended in
-  // that turn.
-  const sinceAbsorb = running ? (Date.now() - (hud?.at ?? absorbedAtRef.current)) / 1000 : 0
-  let elapsed = hudEnv.elapsed_seconds + sinceAbsorb
-  let turnElapsed = hudEnv.turn_elapsed_seconds + sinceAbsorb
-  if (env.status === 'finished') {
-    elapsed = Math.min(elapsed, env.elapsed_seconds)
-    if (hudEnv.turn_count === env.turn_count) turnElapsed = Math.min(turnElapsed, env.turn_elapsed_seconds)
-  }
+  // locally between polls. A held HUD counts on from its own envelope, and
+  // both of its clocks stop where the match ended.
+  let ticked = running ? (Date.now() - (hud?.at ?? absorbedAtRef.current)) / 1000 : 0
+  if (env.status === 'finished') ticked = Math.min(ticked, env.elapsed_seconds - hudEnv.elapsed_seconds)
+  const elapsed = hudEnv.elapsed_seconds + ticked
+  const turnElapsed = hudEnv.turn_elapsed_seconds + ticked
   const Board = renderers[env.game_id]
   return (
     <div className="match">

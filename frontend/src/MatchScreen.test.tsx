@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GameRendererProps } from './games/registry'
 import { MatchScreen } from './MatchScreen'
@@ -54,9 +54,11 @@ function envelope(version: number, overrides: Partial<Envelope> = {}): Envelope 
 
 beforeEach(() => {
   vi.useFakeTimers()
+  api.getState.mockReset()
 })
 
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
 })
 
@@ -78,5 +80,29 @@ describe('MatchScreen', () => {
     fireEvent.click(screen.getByText('finish replay'))
     expect(screen.getByText('You win!')).toBeTruthy()
     expect(screen.getByText('Back to lobby')).toBeTruthy()
+  })
+
+  it('stops the held clocks where a forfeit ended the match', async () => {
+    api.getState
+      .mockResolvedValueOnce(envelope(2, { turn_count: 2, elapsed_seconds: 10, turn_elapsed_seconds: 3 }))
+      .mockResolvedValue(
+        // The opponent drew, which passed the turn, then quit.
+        envelope(3, {
+          status: 'finished',
+          to_move: null,
+          turn_count: 3,
+          elapsed_seconds: 11,
+          turn_elapsed_seconds: 0.5,
+          result: { winner: 0, scores: [1, -1] },
+          forfeited_by: 1,
+        }),
+      )
+    render(<MatchScreen session={session} onExit={vi.fn()} onError={vi.fn()} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByText("Opponent's turn · 00:03")).toBeTruthy()
+
+    // The forfeit arrives with the next poll, while the board replays.
+    await act(() => vi.advanceTimersByTimeAsync(4000))
+    expect(screen.getByText("Opponent's turn · 00:04")).toBeTruthy()
   })
 })
