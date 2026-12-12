@@ -13,6 +13,7 @@ PASS: Action = 0
 BET: Action = 1
 NUM_CARDS = 3  # J, Q, K
 _DEALS = list(permutations(range(NUM_CARDS), 2))  # 6 equally likely (p0_card, p1_card)
+_SHOWDOWNS = ("pp", "bb", "pbb")
 
 
 def _kuhn_spec() -> GameSpec:
@@ -47,8 +48,7 @@ class KuhnState(State):
         return KuhnState(cards=self._cards, history=self._history + symbol)
 
     def is_terminal(self) -> bool:
-        h = self._history
-        return h in ("pp", "bp", "bb", "pbp", "pbb")
+        return self._history in _SHOWDOWNS or self._history in ("bp", "pbp")
 
     def returns(self) -> list[float]:
         if not self.is_terminal():
@@ -85,6 +85,8 @@ class KuhnState(State):
     def resample_from_infostate(self, player: int, rng: random.Random) -> "KuhnState":
         if self._cards is None:
             return self  # nothing dealt yet, so nothing is hidden from anyone
+        if self._history in _SHOWDOWNS:
+            return self  # both cards are revealed at a showdown
         # `player` knows their own card and the betting history; the only
         # hidden information is the opponent's card, uniform over the rest.
         own = self._cards[player]

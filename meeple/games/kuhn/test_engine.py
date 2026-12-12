@@ -120,8 +120,9 @@ def test_resample_preserves_the_viewers_information_state(viewer):
     assert sample.information_state_key(viewer) == state.information_state_key(viewer)
 
 
-def test_resample_covers_both_unseen_opponent_cards():
-    state = _deal(0, 1, history="b")
+@pytest.mark.parametrize("history", ["b", "bp"])  # betting, and a fold hides the card
+def test_resample_covers_both_unseen_opponent_cards(history):
+    state = _deal(0, 1, history=history)
     sampled = {
         state.resample_from_infostate(0, random.Random(seed))._cards[1] for seed in range(40)
     }
@@ -134,6 +135,11 @@ def test_resample_is_deterministic_under_a_fixed_seed():
     assert cards[0] == cards[1]
 
 
-def test_resample_before_the_deal_returns_self():
-    state = KuhnGame().new_initial_state()
-    assert state.resample_from_infostate(0, random.Random(0)) is state
+@pytest.mark.parametrize(
+    "state",
+    [KuhnGame().new_initial_state(), *(_deal(1, 0, history=h) for h in ("pp", "bb", "pbb"))],
+    ids=["before the deal", "pp", "bb", "pbb"],
+)
+def test_resample_returns_self_when_nothing_is_hidden(state):
+    for seed in range(10):
+        assert state.resample_from_infostate(0, random.Random(seed)) is state
