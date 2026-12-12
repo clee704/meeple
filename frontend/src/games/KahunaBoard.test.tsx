@@ -99,24 +99,25 @@ describe('KahunaBoard', () => {
     expect(screen.getByText('Play')).toBeTruthy()
   })
 
+  // The opponent takes the last face-up card from an empty pile, which
+  // scores the round and reshuffles the discards into a new supply.
+  const held = { bridges: [ME, OPP], control: { ALOA: ME, BARI: null, COCO: null } }
+  const beforeScoring = observation({ ...held, face_up: [null, 'BARI', null], pile_count: 0, discard: ['COCO', 'KAHU'] })
+  const scoringTake: HistoryEntry = { actor: OPP, meta: { kind: 'take_faceup', slot: 1, card: 'BARI' } }
+  const scored = observation({
+    ...held,
+    opponent_hand_count: 4,
+    face_up: ['COCO', 'KAHU', null],
+    pile_count: 0,
+    scores: [1, 0],
+    scoring_count: 1,
+    round_points: [[1, 0]],
+  })
+
   it("keeps the opponent's round score up until your turn starts", () => {
     const reportPresenting = vi.fn()
-    const held = { bridges: [ME, OPP], control: { ALOA: ME, BARI: null, COCO: null } }
-    const before = observation({ ...held, face_up: [null, 'BARI', null], pile_count: 0, discard: ['COCO', 'KAHU'] })
-    const { rerender } = render(board(before, [], { reportPresenting }))
-    // The opponent takes the last face-up card from an empty pile, which
-    // scores the round and reshuffles the discards into a new supply.
-    const take: HistoryEntry = { actor: OPP, meta: { kind: 'take_faceup', slot: 1, card: 'BARI' } }
-    const after = observation({
-      ...held,
-      opponent_hand_count: 4,
-      face_up: ['COCO', 'KAHU', null],
-      pile_count: 0,
-      scores: [1, 0],
-      scoring_count: 1,
-      round_points: [[1, 0]],
-    })
-    rerender(board(after, [take], { reportPresenting, yourTurn: true }))
+    const { rerender } = render(board(beforeScoring, [], { reportPresenting }))
+    rerender(board(scored, [scoringTake], { reportPresenting, yourTurn: true }))
 
     act(() => vi.advanceTimersByTime(1600)) // the draw
     expect(screen.getByText('Round 1 scored')).toBeTruthy()
@@ -127,6 +128,24 @@ describe('KahunaBoard', () => {
     act(() => vi.advanceTimersByTime(1))
     expect(screen.queryByText('Round 1 scored')).toBeNull()
     expect(reportPresenting).toHaveBeenLastCalledWith(false)
+  })
+
+  it("doesn't bring back a round score whose replay was cut short", () => {
+    const reportPresenting = vi.fn()
+    const { rerender } = render(board(beforeScoring, [], { reportPresenting }))
+    rerender(board(scored, [scoringTake], { reportPresenting, yourTurn: true }))
+    act(() => vi.advanceTimersByTime(2100)) // the draw, then half a second of the score
+
+    // You skip from another tab, which ends the replay; the opponent replies.
+    const skip: HistoryEntry = { actor: ME, meta: { kind: 'skip' } }
+    rerender(board(scored, [scoringTake, skip], { reportPresenting }))
+    act(() => vi.advanceTimersByTime(1000))
+    const take: HistoryEntry = { actor: OPP, meta: { kind: 'take_faceup', slot: 0, card: 'COCO' } }
+    const next = observation({ ...scored, opponent_hand_count: 5, face_up: [null, 'KAHU', null] })
+    rerender(board(next, [scoringTake, skip, take], { reportPresenting }))
+
+    expect(reportPresenting).toHaveBeenLastCalledWith(true)
+    expect(screen.queryByText('Round 1 scored')).toBeNull()
   })
 
   it('clears the drawn-card highlight even when another update lands during it', () => {

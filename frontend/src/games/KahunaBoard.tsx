@@ -396,7 +396,7 @@ export function KahunaBoard({
     round: number
     delta: number[]
     total: number[]
-    replayed: boolean
+    beat: string // the replay beat holding this scoring, or '' if shown live
   } | null>(null)
   const scoredRounds = shown.round_points.length
   const prevRounds = useRef(scoredRounds)
@@ -410,18 +410,19 @@ export function KahunaBoard({
       round: scoredRounds,
       delta: shown.round_points[scoredRounds - 1],
       total: shown.scores,
-      replayed: presenting,
+      beat: cueId,
     })
     setTimeout(() => setScored(null), SCORE_HOLD_MS)
     // Keyed on the count: a scoring is announced once, when it is shown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scoredRounds])
-  // A replayed scoring closes when the replay's hold on it ends, in the
-  // same render that hands the turn or the verdict to the shell. The timer
-  // above starts a few milliseconds later and would leave it up past that.
-  const roundScore = scored && (presenting || !scored.replayed) ? scored : null
+  // A replayed scoring closes when the replay moves past the beat holding
+  // it, in the same render that hands the turn or the verdict to the
+  // shell. The timer above starts a few milliseconds later and would leave
+  // it up past that.
+  const roundScore = scored && (scored.beat === '' || scored.beat === cueId) ? scored : null
 
-  // A knockout (zero bridges) ends the game with no scoring to show: chime
+  // A knockout (zero bridges) ends the game without a final scoring: chime
   // once the replay reaches it, as the shell shows the verdict.
   const knockedOut = !presenting && result?.premature === true
   const knockoutHeard = useRef(knockedOut)
