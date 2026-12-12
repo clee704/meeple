@@ -18,12 +18,25 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the agent takes the other seat
-of every match created in the lobby), and pit the LLM player against it:
+of every match created in the lobby, and the match screen shows its version
+name), and pit the LLM player against it:
 
     uv run --no-project --python 3.14 --with fastapi --with uvicorn \
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
-      python -m lab.play --agent rs:iterations=20000,c=2.0 --host 0.0.0.0
+      python -m lab.play --agent nn2-search-20k-c2 --host 0.0.0.0
     python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
+
+After rebuilding a wheel, add `--reinstall-package kahuna-rs` to `uv run`
+once; uv otherwise may reuse the cached build of the same file name.
+
+Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
+`rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
+that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
+prints the spec, the first commit that runs it and the steps to run it from
+that commit. Rate every named version in `lab/results/` (Bradley-Terry,
+greedy fixed at 1000; see "Elo" under Results):
+
+    uv run --no-project --python 3.14 --with numpy python -m lab.elo
 
 On the Linux server (stdlib only, so no project environment is built; `rs:`
 agents need the Linux wheel, synced because `wheels/` is gitignored):
@@ -37,8 +50,11 @@ agents need the Linux wheel, synced because `wheels/` is gitignored):
 `--log` appends one JSON line per game (every action including chance
 outcomes, plus root visits and mean value per legal action at each searched
 decision); `lab/selfplay/` is gitignored because the games replay exactly
-from the seeds with iteration budgets. `lab.tactics` replays the logs and
-writes the Markdown report used for `lab/TACTICS.md`.
+from the seeds with iteration budgets, at the commit in the result line's
+`commit` field when it has one. The sampler fix at 3858b25 changed the
+random stream of `rs:` agents, so `rs:` games from before it replay only at
+an older commit. `lab.tactics` replays the logs and writes the Markdown
+report used for `lab/TACTICS.md`.
 
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
 `ismcts:key=value,...` with any `ISMCTSAgent` constructor argument
@@ -213,6 +229,19 @@ to a tie at equal iterations (100-100 at 500). It runs about 95 times
 faster: about 600,000 iterations/s at 1,000-2,000 iterations and 490,000/s
 at 100,000 on the Mac mini, against about 6,300/s for Python.
 
+Round 3 self-play crashed twice with "no world consistent with the log
+sampled in 20 attempts". The sampler picked the opponent's hidden draws
+without looking ahead, so a pick that left a later play without its card
+surfaced only when the search reached that play, and positions where the
+plays force most hidden draws ran out of the step budget. At the worst
+logged position 44% of attempts failed; at 20,000 iterations the search
+resamples about 1,250 times per decision, so 20 failures in a row happened.
+3858b25 keeps only draws that leave every later play coverable and adds one
+long search before giving up. That position now fails 0% of attempts, and a
+scan of every position in the 70,172 logged games finds failing attempts in
+one game only, where the long search succeeds. The pruning removes only
+branches that hold no consistent world.
+
 ### Rust scaling and c
 
 Rust search with the fitted leaf, 200 games per row, 12 workers on the Linux
@@ -370,6 +399,30 @@ data, differing only in the label where a search value exists (`--target`):
 - The first player wins about 60% of self-play games: 1,843 of 3,000 at
   20,000 iterations (61%), 11,883 of 20,000 at 2,000 (59%).
 
+### Elo
+
+`lab.elo` fits one Bradley-Terry rating per named version to every result
+line, with one virtual draw per pair, greedy fixed at 1000, and a 95%
+interval from the Fisher information. Versions that only beat greedy 400-0
+were linked by a ladder of closer matches on 2026-12-12: fit-125 beat fit-30
+0.948, fit-500 beat fit-125 0.865 and fit-2k beat fit-500 0.74, which cut
+the intervals above greedy from about ±350 to about ±100. Most of that
+interval is the ladder's and is shared by every version above it, so
+differences between nearby versions are tighter: v2 over v1 (+45) rests on
+800 direct games at 0.562. Selected ratings:
+
+| Version | Elo | ±95% |
+|---|---:|---:|
+| nn2-search-20k-c2 | 2582 | 105 |
+| nn1-20k-c2 | 2537 | 106 |
+| fit-20k-c2 | 2452 | 104 |
+| fit-2k-c1 | 2372 | 99 |
+| fit-500-c1 | 2175 | 93 |
+| heur-2k-c1 | 2170 | 106 |
+| fit-125-c1 | 1861 | 85 |
+| fit-30-c1 | 1342 | 50 |
+| greedy | 1000 | 0 |
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -437,11 +490,12 @@ Priority is playing strength. Tactics wait until the player is strong; strong
 play may have no simple rule.
 
 1. Improve the value net, testing each version in games at 20,000
-   iterations, c=2 against `leaf=nn` v1:
+   iterations, c=2 against the previous one:
    - Repeat the self-play and retrain loop while it gains: round 2 (v1
      self-play, search-value labels) gained about 0.56. Round 3 self-play by
-     v2 is `nn-v2-*-selfplay.jsonl`; train v3 with `--target search` and test
-     it against v2.
+     v2 is `nn-v2-*-selfplay.jsonl` and `nn-v2-*-selfplay-b.jsonl` (the
+     first runs stopped at the sampler crash); train v3 with
+     `--target search` and test it against `nn2-search-20k-c2`.
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
 2. Contextual MAST: key face-up draws by the card's island instead of the
@@ -452,9 +506,8 @@ play may have no simple rule.
    the opponent's view for the opponent's tree.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
-5. Keep a fixed benchmark ladder (greedy, `rs` at 2,000 iterations and c=1,
-   `rs` at 20,000 iterations and c=2, and with `leaf=nn`) to track strength
-   across versions.
+5. Give each new version a name in `lab/versions.py` and enough games
+   against its predecessor to keep it in the Elo table ("Elo").
 6. A policy head on the value net (move priors for selection and rollouts)
    is the longer-term path; train it on the server's GPU once the data
    outgrows the Mac.
@@ -477,5 +530,10 @@ is `rs:iterations=20000,c=2.0` (about 0.05 s per move), and the LAN play
 page ran it until the value net. Separate trees (`mo=1`) and seeing both
 hands (`cheat=1`) do not make more search pay off. The value net leaf
 (`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
-over 400 games at about 0.11 s per move, and the play page now runs it.
-Next action: self-play with the net agent and retrain (step 1).
+over 400 games at about 0.11 s per move. Round 2 retrained the net on
+search values from its own self-play; that version, `nn2-search-20k-c2`
+(Elo 2582), beats v1 0.562 over 800 games, and the play page runs it and
+shows its name. Versions are named and rated by Elo (`lab/versions.py`,
+`lab/elo.py`). 3858b25 fixed the sampler crash that stopped round 3
+self-play. Next action: finish round 3 self-play, then train and test v3
+(step 1).
