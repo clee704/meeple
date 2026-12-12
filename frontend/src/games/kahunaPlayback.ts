@@ -82,8 +82,8 @@ export function beatsFor(
   // triggers it (always a take of the last face-up card): a new pile and
   // face-up row, an empty discard pile, no face-down discards. That lands
   // with the score, so the draw shows on the old supply.
-  const reshuffled =
-    draw !== undefined && end !== 'final' && after.round_points.length > before.round_points.length
+  const scored = after.round_points.length > before.round_points.length
+  const reshuffled = draw !== undefined && end !== 'final' && scored
   const drawn: KahunaObservation = reshuffled
     ? {
         ...discarded,
@@ -119,7 +119,11 @@ export function beatsFor(
     beats.push({ snap: drawn, cue: { kind: 'draw', draw: cue }, ms: DRAW_MS, historyLen })
   }
   const hold = (ms: number) => beats.push({ snap: after, cue: null, ms, historyLen: history.length })
-  if (end === 'final' || reshuffled) hold(SCORE_HOLD_MS)
+  // A scoring holds the board as long as its overlay shows, before your
+  // turn or the verdict: the opponent's scoring draw, or any move that
+  // scored and ended the game (the final scoring, or a knockout right after
+  // a scoring).
+  if (reshuffled || (end !== null && scored)) hold(SCORE_HOLD_MS)
   // Your own knockout move: let its board animation finish before the verdict.
   else if (end === 'premature' && beats.length === 0) hold(SETTLE_MS)
   return beats

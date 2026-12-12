@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HistoryEntry } from '../types'
-import { beatsFor, useKahunaPlayback } from './kahunaPlayback'
+import { beatsFor, SCORE_HOLD_MS, useKahunaPlayback } from './kahunaPlayback'
 import type { KahunaObservation } from './kahunaTypes'
 
 vi.mock('../sound', () => ({ playSound: vi.fn() }))
@@ -150,13 +150,42 @@ describe('beatsFor', () => {
     expect(beats[2]).toMatchObject({ snap: after, historyLen: 2 })
   })
 
-  it('holds on the final scoring after your own last move, without replaying it', () => {
-    const after = observation({ scores: [3, 1], round_points: [[1, 0], [2, 0], [0, 1]] })
+  it.each([
+    {
+      ending: 'the final scoring',
+      end: 'final' as const,
+      move: drawBlind(ME),
+      before: observation(),
+      after: observation({ scores: [3, 1], round_points: [[1, 0], [2, 0], [0, 1]] }),
+    },
+    {
+      // Your take of the last face-up card scores the first round, and the
+      // opponent has no bridge left.
+      ending: 'a knockout right after a scoring',
+      end: 'premature' as const,
+      move: takeFaceup(ME, 1, 'BARI'),
+      before: observation({
+        bridges: [ME, null],
+        control: { ALOA: ME, BARI: null, COCO: null },
+        face_up: [null, 'BARI', null],
+        pile_count: 0,
+        discard: ['ALOA'],
+      }),
+      after: observation({
+        bridges: [ME, null],
+        control: { ALOA: ME, BARI: null, COCO: null },
+        hand: ['BARI', 'COCO'],
+        face_up: ['ALOA', null, null],
+        pile_count: 0,
+        scores: [1, 0],
+        scoring_count: 1,
+        round_points: [[1, 0]],
+      }),
+    },
+  ])('holds on $ending after your own move for as long as the score shows', ({ end, move, before, after }) => {
+    const beats = beatsFor([move], 0, ME, before, after, end)
 
-    const beats = beatsFor([drawBlind(ME)], 0, ME, observation(), after, 'final')
-
-    expect(beats).toHaveLength(1)
-    expect(beats[0]).toMatchObject({ cue: null, snap: after, historyLen: 1 })
+    expect(beats).toEqual([{ snap: after, cue: null, ms: SCORE_HOLD_MS, historyLen: 1 }])
   })
 
   it('shows opponent moves at once when they arrive with your own', () => {
