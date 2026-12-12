@@ -387,15 +387,16 @@ export function KahunaBoard({
   }, [shownSig])
 
   // A scoring pause: when a scoring reaches the board, float that round's
-  // points and the running total over it for as long as the replay holds
-  // an opponent's scoring (SCORE_HOLD_MS). Rounds 1/2 score the
-  // moment the deck runs out; round 3's deck-out only starts the two final
-  // turns, and its scoring lands with the game's end. Each scoring adds a
-  // round_points entry, so reloading a scored game stays quiet.
-  const [roundScore, setRoundScore] = useState<{
+  // points and the running total over it for SCORE_HOLD_MS. Rounds 1/2
+  // score the moment the deck runs out; round 3's deck-out only starts the
+  // two final turns, and its scoring lands with the game's end. Each
+  // scoring adds a round_points entry, so reloading a scored game stays
+  // quiet.
+  const [scored, setScored] = useState<{
     round: number
     delta: number[]
     total: number[]
+    replayed: boolean
   } | null>(null)
   const scoredRounds = shown.round_points.length
   const prevRounds = useRef(scoredRounds)
@@ -405,11 +406,20 @@ export function KahunaBoard({
     if (scoredRounds <= prev) return
     const final = scoredRounds === 3
     playSound(final ? 'game-over' : 'round')
-    setRoundScore({ round: scoredRounds, delta: shown.round_points[scoredRounds - 1], total: shown.scores })
-    setTimeout(() => setRoundScore(null), SCORE_HOLD_MS)
+    setScored({
+      round: scoredRounds,
+      delta: shown.round_points[scoredRounds - 1],
+      total: shown.scores,
+      replayed: presenting,
+    })
+    setTimeout(() => setScored(null), SCORE_HOLD_MS)
     // Keyed on the count: a scoring is announced once, when it is shown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scoredRounds])
+  // A replayed scoring closes when the replay's hold on it ends, in the
+  // same render that hands the turn or the verdict to the shell. The timer
+  // above starts a few milliseconds later and would leave it up past that.
+  const roundScore = scored && (presenting || !scored.replayed) ? scored : null
 
   // A knockout (zero bridges) ends the game with no scoring to show: chime
   // once the replay reaches it, as the shell shows the verdict.
