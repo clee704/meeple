@@ -1,8 +1,12 @@
 # Kahuna lab
 
 Lean standalone lab on top of `meeple`'s Kahuna engine. Branch `kahuna-lab`
-(= `phase4-heuristic` + merge of `origin/phase4-determinizers`). Nothing under
-`meeple/` is changed; lab code is stdlib-only.
+(= `phase4-heuristic` + merge of `origin/phase4-determinizers`). Outside the
+lab, it speeds up Kahuna state copies and bridge counting
+(`meeple/games/kahuna/engine.py`) and lets a match store offer a choice of
+AI opponents in the lobby (`meeple/web/`, `frontend/`). Lab code uses the
+standard library plus the Rust extension (`rs:` agents), numpy (leaf fits, Elo, net
+data), torch (net training) and the web app's dependencies (`lab.play`).
 
 ## Running
 
