@@ -427,6 +427,26 @@ against 0.4296 for v4) loses to v4 386-413-1 over 800 games: 0.483
 (0.449-0.518), at 1.45 times the time per move. Width did not help on 4.6
 million positions or on 12.2 million.
 
+Rollout length and MAST epsilon (the chance of a uniform random rollout
+move instead of the MAST choice) had not been tuned since the Python search.
+With v4 at 20,000 iterations, c=2, on the server:
+
+| A | B | A W-L-D | A score (95% CI) | s/decision A, B |
+|---|---|---|---|---|
+| 5 plies | 10 plies | 186-213-1 | 0.466 (0.418-0.515) | 0.098, 0.113 |
+| 20 plies | 10 plies | 179-220-1 | 0.449 (0.401-0.498) | 0.136, 0.112 |
+| MAST eps 0.75 | eps 0.5 | 158-242-0 | 0.395 (0.348-0.444) | 0.110, 0.112 |
+| MAST eps 0.25 | eps 0.5 | 417-380-3 (800 games) | 0.523 (0.488-0.558) | 0.115, 0.114 |
+| MAST eps 0.1 | eps 0.25 | 198-201-1 | 0.496 (0.448-0.545) | 0.115, 0.115 |
+
+- 10 plies stays.
+- More random rollouts lose clearly; less random ones gain at most a little
+  (eps 0.25 is about +16 Elo over 0.5, not significant, and 0.1 ties
+  0.25). The defaults stay at 0.5 so that existing names keep their
+  meaning; `nn4-search-20k-c2-mast0.25` is the best point estimate.
+- The eps 0.75 loss shows that rollout quality matters, so a better rollout
+  policy (contextual MAST, a learned policy) is the next lever.
+
 ### Elo
 
 `lab.elo` fits one Bradley-Terry rating per named version to every result
@@ -441,7 +461,9 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
+| nn4-search-20k-c2-mast0.25 | 2651 | 112 |
 | nn4-search-20k-c2 | 2635 | 109 |
+| nn4-search-256-20k-c2 | 2624 | 112 |
 | nn3-search-20k-c2 | 2622 | 108 |
 | nn2-search-20k-c2 | 2582 | 105 |
 | nn1-20k-c2 | 2537 | 106 |
@@ -530,8 +552,11 @@ play may have no simple rule.
      `scale-*`).
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
-2. Contextual MAST: key face-up draws by the card's island instead of the
-   slot, then try a key that adds the previous move (an n-gram).
+2. Contextual MAST, the next step: key face-up draws by the card's island
+   instead of the slot, then try a key that adds the previous move (an
+   n-gram). Rollout length and MAST epsilon are tuned for v4 ("Value net
+   leaf"), and more random rollouts lose clearly (0.395 at eps 0.75), so a
+   better rollout policy is the most direct lever left.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
@@ -569,5 +594,6 @@ search values from its own self-play; that version, `nn2-search-20k-c2`
 named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
 page's lobby offers several of them with their Elo. 3858b25 fixed the
 sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
-(`nn4-search-20k-c2`, Elo 2635, now `leaf.bin`). Next action: test the
-256x256 net on the v4 data (step 1).
+(`nn4-search-20k-c2`, Elo 2635, now `leaf.bin`). A 256x256 net on the v4
+data, other rollout lengths and other MAST epsilons did not beat it
+significantly. Next action: contextual MAST (step 2).
