@@ -473,8 +473,9 @@ samples, averages its mean with the move's own. Same settings as above:
 - Island keys make no difference. NST gains about +23 Elo at 3% more time
   per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
   The two gains do not add up.
-- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the strongest agent and
-  the play page's default opponent.
+- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the play page's default
+  opponent. It ties `nn4-search-20k-c2-nst4` (2661) as the strongest agent;
+  the two have not played each other.
 
 ### Elo
 
@@ -518,14 +519,16 @@ The expected score comes from the ratings before these games:
 | fit-2k-c1 | 0.841 | 0.850 |
 
 The chain holds against the fit agents. Against the older nets the agent
-scores less than expected, 2.7 standard errors less against
-`nn2-search-20k-c2`. A likely cause: each net round measured its gain
-against its parent only, and part of that gain does not carry over to older
-nets. The ratings above include these games. Against all games they give a
-chi-squared of 10.8 on 10 degrees of freedom, with no pair more than 2
-standard errors off. `lab.elo` prints this check last, and its degrees of
-freedom count the cycles of played pairs, the only places where games can
-contradict the ratings.
+scores less than expected: counting the uncertainty of the expected score as
+well as the match's, 1.8 standard errors less against `nn2-search-20k-c2`
+and 1.1 less against `nn1-20k-c2`. Neither is significant. A net that gains
+more against its parent than against older nets would look like this, but
+these games cannot tell that from chance. The ratings above include them.
+`lab.elo` prints its fit check after the table: on all games, a chi-squared
+of 9.0 on 10 degrees of freedom, and no pair's standardized residual above 2
+(the largest, 1.9, is the nn2 match). The degrees of freedom count the
+cycles of played pairs, the only places where games can contradict the
+ratings.
 
 ### Time scaling
 
@@ -626,8 +629,9 @@ play may have no simple rule.
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
    against its predecessor to keep it in the Elo table, and 400 games
-   against an agent outside its line of parents, such as
-   `nn2-search-20k-c2`, so that a cycle checks its rating ("Elo").
+   against a rated agent other than its predecessor, such as
+   `nn2-search-20k-c2` or `fit-20k-c2`, so that a cycle checks its rating
+   ("Elo").
 6. A policy net, the next step: the `nn-*` self-play logs already hold
    root visits per legal action at every searched decision, so a move
    prior can be trained from them on the Mac. Use it first as a prior in
@@ -664,7 +668,7 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
 gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the
-strongest agent and the play page's default. Next action: weight the
-samplers' hidden draws by unseen copies (step 3) and test it against the
-current best, then a policy prior trained on the logged root visits
-(step 6).
+play page's default and ties `nn4-search-20k-c2-nst4` (Elo 2661) as the
+strongest agent. Next action: weight the samplers' hidden draws by unseen
+copies (step 3) and test it against the current best, then a policy prior
+trained on the logged root visits (step 6).

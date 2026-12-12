@@ -29,34 +29,59 @@ class FitTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
 class MisfitTest(unittest.TestCase):
-    def test_cycle_flags_intransitive_scores(self):
-        # Each agent beats the next 300 of 400, so every gap fits at 0 and each
-        # pair is far from its expected 0.5.
-        pairs = {("a", "greedy"): [400, 300.0], ("b", "greedy"): [400, 100.0]}
-        pairs["a", "b"] = [400, 100.0]
+    @staticmethod
+    def cycle(x, y, wins):
+        """x beats greedy, greedy beats y and y beats x, each `wins` of 400."""
+        return {
+            (x, "greedy"): [400, wins],
+            (y, "greedy"): [400, 400.0 - wins],
+            (x, y): [400, 400.0 - wins],
+        }
+
+    def test_flags_cycles_worst_first(self):
+        # Two cycles that share only greedy. In the 215-185 one every raw
+        # residual is 1.5, but the fit absorbs a third of each pair's
+        # variance, which leaves 2.6 standard errors.
+        pairs = self.cycle("c", "d", 215.0) | self.cycle("a", "b", 300.0)
+        pairs["a", "greedy"] = [400, 360.0]  # uneven, so expected scores differ from 0.5
         ratings = fit(pairs)
-        chi2, df, off = misfit(pairs, ratings)
+        chi2, df, off = misfit(pairs)
+        self.assertEqual(df, 2)
+        self.assertEqual(
+            [{a, b} <= {"a", "b", "greedy"} for a, b, *_ in off], [True] * 3 + [False] * 3
+        )
+        for a, b, n, score, expected in off:
+            self.assertEqual((n, score), (400, pairs[a, b][1] / 400))
+            self.assertAlmostEqual(
+                expected, 1 / (1 + 10 ** ((ratings[b][0] - ratings[a][0]) / 400))
+            )
+        self.assertNotAlmostEqual(off[0][4], 0.5, places=2)
+
+    def test_mild_cycle_passes(self):
+        # 210-190 leaves 1.7 standard errors per pair. The chi-squared uses the
+        # fit's counts: 10 points over a variance of 401 / 4 per pair.
+        chi2, df, off = misfit(self.cycle("a", "b", 210.0))
         self.assertEqual(df, 1)
-        self.assertGreater(chi2, 50)
-        self.assertEqual(len(off), 3)
-        self.assertEqual({(n, abs(score - 0.5)) for _, _, n, score, _ in off}, {(400, 0.25)})
+        self.assertAlmostEqual(chi2, 3 * 10**2 / (401 / 4), places=6)
+        self.assertEqual(off, [])
 
     def test_cycle_consistent_with_ratings_passes(self):
         # +200 and +200 predict 0.909 for the +400 pair, which it scores.
         pairs = {("a", "greedy"): [1000, 760.0], ("a", "b"): [1000, 240.0]}
         pairs["b", "greedy"] = [1000, 909.0]
-        chi2, df, off = misfit(pairs, fit(pairs))
+        chi2, df, off = misfit(pairs)
         self.assertEqual(df, 1)
-        self.assertLess(chi2, 1)
+        self.assertLess(chi2, 0.1)
         self.assertEqual(off, [])
 
-    def test_ladder_has_nothing_to_check(self):
-        # Without a cycle, any scores fit; unrated pairs are left out.
-        pairs = {("a", "greedy"): [400, 300.0], ("a", "b"): [400, 100.0]}
+    def test_ladder_of_shutouts_has_nothing_to_check(self):
+        # Without a cycle, the ratings fit any scores exactly, shutouts and the
+        # virtual draws included; unrated pairs are left out.
+        pairs = {("a", "greedy"): [100, 100.0], ("a", "b"): [100, 0.0], ("b", "c"): [100, 0.0]}
         pairs["x", "y"] = [400, 0.0]
-        chi2, df, off = misfit(pairs, fit(pairs))
+        chi2, df, off = misfit(pairs)
         self.assertEqual(df, 0)
-        self.assertLess(chi2, 1)
+        self.assertAlmostEqual(chi2, 0, places=9)
         self.assertEqual(off, [])
 
 

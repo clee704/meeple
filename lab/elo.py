@@ -9,9 +9,9 @@ are skipped.
 Fit: Bradley-Terry maximum likelihood on the Elo scale, one virtual draw added
 to every pair that played, `greedy` anchored at 1000; the interval is 1.96
 standard errors from the inverse Fisher information with the anchor fixed.
-The last line checks the ratings against the games: a pair can contradict
-them only if it lies on a cycle of played pairs, so a ladder of single
-matches always fits.
+After the table, a line checks the ratings against the games. A pair can
+contradict them only if it lies on a cycle of played pairs, so a ladder of
+single matches always fits.
 """
 
 import argparse
@@ -68,8 +68,9 @@ def connected(pairs: dict, root: str) -> set:
     return seen
 
 
-def fit(pairs: dict, anchor: str = ANCHOR) -> dict:
-    """name -> (elo, 95% half-width) for the agents connected to `anchor`."""
+def _fit(pairs: dict, anchor: str) -> tuple[list, np.ndarray, np.ndarray]:
+    """The agents connected to `anchor`, their Elo offsets from it, and the
+    offsets' covariance, zero in the anchor's row and column."""
     names = sorted(connected(pairs, anchor))
     idx = {n: i for i, n in enumerate(names)}
     rows = [(idx[a], idx[b], g + 1, s + 0.5) for (a, b), (g, s) in pairs.items() if a in idx]
@@ -91,28 +92,44 @@ def fit(pairs: dict, anchor: str = ANCHOR) -> dict:
         r[free] += step
         if not free or np.abs(step).max() < 1e-9:
             break
-    cov = np.linalg.inv(sub) if free else np.zeros((0, 0))
-    half = np.zeros(len(names))
-    half[free] = 1.96 * np.sqrt(np.diag(cov))
-    return {n: (ANCHOR_ELO + r[i], half[i]) for n, i in idx.items()}
+    cov = np.zeros((len(names), len(names)))
+    if free:
+        cov[np.ix_(free, free)] = np.linalg.inv(sub)
+    return names, r, cov
 
 
-def misfit(pairs: dict, ratings: dict) -> tuple[float, int, list]:
-    """Pearson chi-squared of the games against `ratings`, its degrees of freedom
-    (the number of independent cycles of played pairs), and the pairs scoring
-    more than 2 standard errors from their rating gap as (a, b, games, score,
-    expected), worst first."""
-    chi2, off = 0.0, []
-    for (a, b), (n, s) in pairs.items():
-        if a not in ratings:
+def fit(pairs: dict, anchor: str = ANCHOR) -> dict:
+    """name -> (elo, 95% half-width) for the agents connected to `anchor`."""
+    names, r, cov = _fit(pairs, anchor)
+    half = 1.96 * np.sqrt(np.diag(cov))
+    return {n: (ANCHOR_ELO + r[i], half[i]) for i, n in enumerate(names)}
+
+
+def misfit(pairs: dict, anchor: str = ANCHOR) -> tuple[float, int, list]:
+    """Pearson chi-squared of the fit, its degrees of freedom (the number of
+    independent cycles of played pairs), and the pairs whose standardized
+    residual exceeds 2 as (a, b, games, a's score, expected score), worst first.
+
+    Residuals use the fit's counts, virtual draw included, so a pair on no
+    cycle fits exactly. Standardizing divides by the root of 1 minus the pair's
+    leverage, the share of its variance the fit absorbs; without it, a cycle
+    can fail the chi-squared test while every pair looks within 2."""
+    names, r, cov = _fit(pairs, anchor)
+    idx = {n: i for i, n in enumerate(names)}
+    chi2, rated, off = 0.0, 0, []
+    for (a, b), (g, s) in pairs.items():
+        if a not in idx:
             continue
-        p = 1 / (1 + 10 ** (-(ratings[a][0] - ratings[b][0]) / 400))
-        z = (s - n * p) / np.sqrt(n * p * (1 - p))
+        i, j = idx[a], idx[b]
+        rated += 1
+        p = 1 / (1 + 10 ** (-(r[i] - r[j]) / 400))
+        var = (g + 1) * p * (1 - p)
+        z = (s + 0.5 - (g + 1) * p) / np.sqrt(var)
         chi2 += z * z
-        if abs(z) > 2:
-            off.append((abs(z), (a, b, n, s / n, p)))
-    rated = sum(a in ratings for a, _ in pairs)
-    return chi2, rated - len(ratings) + 1, [row for _, row in sorted(off, reverse=True)]
+        lev = K * K * var * (cov[i, i] + cov[j, j] - 2 * cov[i, j])
+        if lev < 1 - 1e-6 and abs(z) > 2 * np.sqrt(1 - lev):
+            off.append((abs(z) / np.sqrt(1 - lev), (a, b, g, s / g, p)))
+    return chi2, rated - len(names) + 1, [row for _, row in sorted(off, reverse=True)]
 
 
 def main():
@@ -131,7 +148,7 @@ def main():
     print("|---|---:|---:|---:|---:|")
     for n, (elo, half) in sorted(ratings.items(), key=lambda kv: -kv[1][0]):
         print(f"| {n} | {elo:.0f} | {half:.0f} | {games[n]} | {len(opps[n])} |")
-    chi2, df, off = misfit(pairs, ratings)
+    chi2, df, off = misfit(pairs)
     print(f"\nFit: chi-squared {chi2:.1f} on {df} degrees of freedom.")
     for a, b, n, score, p in off:
         print(f"{a} vs {b}: {score:.3f} over {n} games, expected {p:.3f}")
