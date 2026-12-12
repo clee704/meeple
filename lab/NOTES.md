@@ -249,14 +249,33 @@ server. Each decision takes about 0.005 s at 2,000 iterations, 0.055 s at
 - 20,000 iterations at c=2 beats 5,000 at c=1.5 and ties 50,000 at c=3,
   and 200,000 iterations at c=4 loses to it, so more search past about
   20,000 iterations does not help and eventually hurts even with a retuned
-  c. A likely cause, not yet tested, is strategy fusion in the single shared
-  tree: opponent nodes choose replies as if they could see the sampled
-  hands, and a deeper tree relies more on those replies.
+  c. Separate trees per player (below) do not change this.
 - Rollout length and resampling every iteration make no difference at
   20,000.
 - Player 0, who moves first, wins 1,809 of the 3,000 games in which both
   sides search at least 2,000 iterations (0.60). At 125 to 500 iterations
   the seats are even.
+
+### Separate trees (MO-ISMCTS)
+
+`mo=1` keeps one tree per player, each keyed by what that player can see:
+the mover selects in its own tree and the other tree follows the move as
+that player observes it. Both trees use the same sampled worlds, which
+always hold the root player's real hand. The 2,000-iteration row ran on
+the Mac (log `lab/selfplay/rs-mo-2k-screen.jsonl`); the others are on the
+server, 200 games each.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| 2k, mo | 2k | 107-93-0 | 0.535 (0.47-0.60) |
+| 20k, c=2, mo | 20k, c=2 | 88-110-2 | 0.445 (0.38-0.51) |
+| 200k, c=4, mo | 20k, c=2 | 87-113-0 | 0.435 (0.37-0.50) |
+
+Separate trees do not help at 20,000 iterations, and 200,000 iterations
+with them still lose to 20,000 with one tree (single tree: 0.39). So
+strategy fusion in the opponent's nodes does not explain the plateau by
+itself. The opponent's tree still learns only from worlds that hold the
+root player's real hand, so hidden information may still be the cause.
 
 ### Time scaling
 
@@ -305,7 +324,8 @@ LLM could later explain search moves in plain words for the tactics work.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
   moves are chosen with the root player's knowledge of the determinization
   (strategy fusion / non-locality), so it can over-predict opponent plays.
-  This is the likely reason strength peaks near 20,000 iterations.
+  `mo=1` separates the trees but did not raise strength; every sampled
+  world still holds the root player's real hand.
 - The MAST key is the player and action index only: a face-up draw is keyed
   by slot rather than by the card's island, and nothing about the position
   enters the key.
@@ -324,10 +344,14 @@ Priority is playing strength. Tactics wait until the player is strong; strong
 play may have no simple rule.
 
 1. Make more search pay off. Strength stops rising near 20,000 iterations
-   even with c retuned ("Rust scaling and c"). Try MO-ISMCTS (one tree per
-   player, so opponent nodes see only the opponent's information) or a
-   depth limit on the tree in Rust, and test 200,000 iterations of it
-   against 20,000 at c=2.
+   even with c retuned ("Rust scaling and c"), and separate trees do not
+   fix it ("Separate trees"). Next, find out whether hidden information
+   causes the plateau: give the search the true state (`cheat=1`) and play
+   200,000 iterations against 20,000, both cheating. If the cheating search
+   gains with budget, the fix is in how worlds are sampled (sample the
+   root player's hand from the opponent's view for the opponent's tree, or
+   infer the opponent's hand from play). If it also stops near 20,000, the
+   leaf, rollouts or MAST limit it; try a tree depth limit and step 2.
 2. Contextual MAST: key face-up draws by the card's island instead of the
    slot, then try a key that adds the previous move (an n-gram). Test at
    20,000 iterations, c=2.
@@ -357,5 +381,6 @@ agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=1.0.
 Phase 3 added the fitted leaf (`lab/value.py`, now the default) and the
 Rust search (`lab/kahuna_rs/`, `rs:` agents). The strongest setting found
 is `rs:iterations=20000,c=2.0` (about 0.05 s per move), and the LAN play
-page runs it. More search does not help past it ("Rust scaling and c").
-Next action: MO-ISMCTS or a tree depth limit in Rust (step 1).
+page runs it. More search does not help past it ("Rust scaling and c"),
+and separate trees per player (`mo=1`) do not change that.
+Next action: the `cheat=1` budget test in step 1.
