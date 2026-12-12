@@ -21,12 +21,16 @@ Play the AI in the browser (meeple's web UI; the agent takes the other seat
 of every match created in the lobby), and pit the LLM player against it:
 
     uv run --no-project --python 3.14 --with fastapi --with uvicorn \
-      python -m lab.play --agent ismcts:iterations=1000000,seconds=2
+      --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
+      python -m lab.play --agent rs:iterations=20000,c=2.0 --host 0.0.0.0
     python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
 
-On the Linux server (stdlib only, so no project environment is built):
+On the Linux server (stdlib only, so no project environment is built; `rs:`
+agents need the Linux wheel, synced because `wheels/` is gitignored):
 
-    offload run --name kahuna-x -- uv run --no-project --python 3.14 \
+    offload run --name kahuna-x --sync lab/kahuna_rs/wheels -- \
+      uv run --no-project --python 3.14 \
+      --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl \
       python -m lab.tournament A B --games 200 --workers 12 --seed N \
       --log lab/selfplay/NAME.jsonl
 
@@ -39,7 +43,8 @@ writes the Markdown report used for `lab/TACTICS.md`.
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
 `ismcts:key=value,...` with any `ISMCTSAgent` constructor argument
 (`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`, `rollout_plies`,
-`eval_scale`, `margin_weight`, `resample_every`, `mast_eps`). Spec strings
+`eval_scale`, `margin_weight`, `resample_every`, `mast_eps`, `leaf`), or
+`rs:key=value,...` for the Rust search (`lab/kahuna_rs/README.md`). Spec strings
 mean the defaults at the time of the run, so older result lines that omit a
 parameter used older defaults. Each run appends a JSON line to
 `lab/results/<date>.jsonl` (`score` = (wins + draws/2)/games; `ci95` is a
@@ -208,6 +213,51 @@ to a tie at equal iterations (100-100 at 500). It runs about 95 times
 faster: about 600,000 iterations/s at 1,000-2,000 iterations and 490,000/s
 at 100,000 on the Mac mini, against about 6,300/s for Python.
 
+### Rust scaling and c
+
+Rust search with the fitted leaf, 200 games per row, 12 workers on the Linux
+server. Each decision takes about 0.005 s at 2,000 iterations, 0.055 s at
+20,000 and 0.63 s at 200,000 there. Results are in
+`lab/results/2026-12-11.jsonl` and logs in `lab/selfplay/rs-*.jsonl`.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| 500 | 125 | 170-30-0 | 0.85 (0.79-0.89) |
+| 2k | 500 | 158-42-0 | 0.79 (0.73-0.84) |
+| 20k | 2k | 93-107-0 | 0.47 (0.40-0.53) |
+| 20k, leaf=heuristic | 2k, leaf=heuristic | 96-104-0 | 0.48 (0.41-0.55) |
+| 200k | 20k | 97-102-1 | 0.49 (0.42-0.56) |
+| 2k, c=2 | 2k, c=1 | 96-104-0 | 0.48 (0.41-0.55) |
+| 20k, c=0.5 | 20k, c=1 | 86-113-1 | 0.43 (0.37-0.50) |
+| 20k, c=2 | 20k, c=1 | 124-76-0 | 0.62 (0.55-0.68) |
+| 20k, c=3 | 20k, c=2 | 105-95-0 | 0.53 (0.46-0.59) |
+| 20k, c=2 | 2k, c=1 | 121-77-2 | 0.61 (0.54-0.68) |
+| 20k, resample_every=1 | 20k, resample_every=16 | 100-99-1 | 0.50 (0.43-0.57) |
+| 20k, 20 plies | 20k, 10 plies | 92-108-0 | 0.46 (0.39-0.53) |
+| 200k, c=4 | 200k, c=2 | 120-79-1 | 0.60 (0.53-0.67) |
+| 200k, c=8 | 200k, c=4 | 109-91-0 | 0.55 (0.48-0.61) |
+| 200k, c=4 | 20k, c=2 | 77-123-0 | 0.39 (0.32-0.45) |
+| 50k, c=3 | 20k, c=2 | 97-103-0 | 0.49 (0.42-0.55) |
+| 20k, c=2 | 5k, c=1.5 | 117-82-1 | 0.59 (0.52-0.65) |
+
+- At c=1, strength stops rising at about 2,000 iterations: 20,000 and
+  200,000 tie the budget below them. The heuristic leaf shows the same
+  plateau, so the fitted leaf does not cause it.
+- The best c grows with the budget: about 1 at 2,000 iterations, 2 to 3 at
+  20,000, and at least 4 at 200,000. At c=2, 20,000 iterations beats
+  2,000 at c=1.
+- 20,000 iterations at c=2 beats 5,000 at c=1.5 and ties 50,000 at c=3,
+  and 200,000 iterations at c=4 loses to it, so more search past about
+  20,000 iterations does not help and eventually hurts even with a retuned
+  c. A likely cause, not yet tested, is strategy fusion in the single shared
+  tree: opponent nodes choose replies as if they could see the sampled
+  hands, and a deeper tree relies more on those replies.
+- Rollout length and resampling every iteration make no difference at
+  20,000.
+- Player 0, who moves first, wins 1,809 of the 3,000 games in which both
+  sides search at least 2,000 iterations (0.60). At 125 to 500 iterations
+  the seats are even.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -255,6 +305,10 @@ LLM could later explain search moves in plain words for the tactics work.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
   moves are chosen with the root player's knowledge of the determinization
   (strategy fusion / non-locality), so it can over-predict opponent plays.
+  This is the likely reason strength peaks near 20,000 iterations.
+- The MAST key is the player and action index only: a face-up draw is keyed
+  by slot rather than by the card's island, and nothing about the position
+  enters the key.
 - Uniform random determinizations: no inference about the opponent's hand
   from their past choices (e.g. what they kept or did not play).
 - Rollout policy is uniform random, including dumb skips/discards.
@@ -269,31 +323,25 @@ LLM could later explain search moves in plain words for the tactics work.
 Priority is playing strength. Tactics wait until the player is strong; strong
 play may have no simple rule.
 
-1. c=1.0 beat 0.7 at 2,000 iterations over 600 games (334-266, p = 0.006;
-   `lab/selfplay/p2-2k-c10-vs-c07-b.jsonl` holds the last 400), so the
-   default is now 1.0. c=1.4 ties 1.0 (phase 3). Retune c and the rollout
-   length at the Rust budgets, since the best settings change with budget.
-2. Speed: 1 s beats 0.25 s 139-60, so more iterations per second is the
-   surest strength gain. Done: `dataclasses.replace` was half of search
-   time; a direct field copy in the engine (`_replace`) plus faster bridge
-   counting makes the search 2.2x faster (2,500 to 5,400 iterations/s at
-   1,000 iterations on the Mac mini, 30 positions, 3 alternating runs each)
-   with the same moves at every position. The rest of the profile is spread
-   over legal-action generation, state copies and determinization. Root
-   parallelization (`trees`, `parallel`) is in the Python agent but its
-   equal-compute test was stopped unfinished. The Rust port (above) is the
-   larger gain, about 95 times; next, measure how strength scales from
-   2,000 to 200,000 iterations with it. Tune at the longer
-   budget afterwards, since the best settings change with budget (c=0.4 was
-   best at 0.25 s and loses at 2,000 iterations).
-3. Strength ideas not yet tried: progressive bias from `evaluate` at
-   expansion, MO-ISMCTS (separate trees per player) to reduce strategy
-   fusion, opponent-hand inference in determinizations.
-4. Keep a fixed benchmark ladder (greedy, tuned 0.25 s, tuned 1 s) to track
-   strength across versions.
-5. A policy/value net trained on the logged games is the longer-term path;
+1. Make more search pay off. Strength stops rising near 20,000 iterations
+   even with c retuned ("Rust scaling and c"). Try MO-ISMCTS (one tree per
+   player, so opponent nodes see only the opponent's information) or a
+   depth limit on the tree in Rust, and test 200,000 iterations of it
+   against 20,000 at c=2.
+2. Contextual MAST: key face-up draws by the card's island instead of the
+   slot, then try a key that adds the previous move (an n-gram). Test at
+   20,000 iterations, c=2.
+3. Refit the leaf on Rust self-play at 20,000 iterations, c=2. Before
+   generating it, add the code version and agent spec to each log record,
+   and back up `lab/selfplay/` (gitignored; games run on a time budget
+   cannot be regenerated from their seeds).
+4. Other strength ideas not yet tried: progressive bias from `evaluate` at
+   expansion, opponent-hand inference in determinizations.
+5. Keep a fixed benchmark ladder (greedy, `rs` at 2,000 iterations and c=1,
+   `rs` at 20,000 iterations and c=2) to track strength across versions.
+6. A policy/value net trained on the logged games is the longer-term path;
    the Linux server's GPU fits that, while search itself is CPU-bound.
-6. Tactics, after the player is stronger: rules read off self-play
+7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
    not help the search (0.505). The c=1.0 games are not yet in the tactics
@@ -307,6 +355,7 @@ agents in `lab/rules.py`. Defaults are MAST 0.5, 10-ply rollouts and c=1.0.
 `lab/play.py` serves the meeple web app for human games against the search
 (2 s per move by default), and `lab/llm.py` adds an LLM player.
 Phase 3 added the fitted leaf (`lab/value.py`, now the default) and the
-Rust search (`lab/kahuna_rs/`, `rs:` agents).
-Next action: Rust scaling runs (step 2), then refit the leaf on stronger
-games and retune c and rollout length at the larger budget (step 1).
+Rust search (`lab/kahuna_rs/`, `rs:` agents). The strongest setting found
+is `rs:iterations=20000,c=2.0` (about 0.05 s per move), and the LAN play
+page runs it. More search does not help past it ("Rust scaling and c").
+Next action: MO-ISMCTS or a tree depth limit in Rust (step 1).
