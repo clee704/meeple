@@ -38,7 +38,8 @@ LEAF_BIN = [
     ("2026-12-11T19:30:53", "nn0"),
     ("2026-12-11T23:57:05", "nn1"),
     ("2026-12-12T01:57:20", "nn2-search"),
-    (None, "nn3-search"),
+    ("2026-12-12T03:59:18", "nn3-search"),
+    (None, "nn4-search"),
 ]
 # The first commit each part runs at, as an index into COMMITS (history order).
 # A new net, leaf or option needs an entry here.

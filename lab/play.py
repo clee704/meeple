@@ -34,6 +34,7 @@ from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
 
 DEFAULT_AGENTS = [
+    "nn4-search-20k-c2",
     "nn3-search-20k-c2",
     "nn2-search-20k-c2",
     "nn1-20k-c2",

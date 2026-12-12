@@ -18,8 +18,9 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
-opponents, by default `nn3-search-20k-c2`, `nn2-search-20k-c2`,
-`nn1-20k-c2`, `fit-20k-c2`, `fit-2k-c1` and `greedy`, or the names or specs
+opponents, by default `nn4-search-20k-c2`, `nn3-search-20k-c2`,
+`nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`, `fit-2k-c1` and `greedy`,
+or the names or specs
 given by repeated `--agent`, first as default; the chosen one takes the
 other seat; the lobby and the match screen show its name and its Elo as of
 server start), and pit the LLM player against it:
@@ -410,8 +411,15 @@ dataset adds them to the v2 one: 9.68 million positions from 87,864 games,
 52% with a search value (`lab/selfplay/nn-data-v3.npz`). The v3 net (same
 128x128 settings, `--target search`, validation log-loss 0.4207 on the new
 split) beats v2 446-353-1 over 800 games at 20,000 iterations, c=2: 0.558
-(0.52-0.59), the same gain as round 2. `lab/nn/leaf.bin` is now v3
-(`leaf-v3-search.bin`, `nn3-search`).
+(0.52-0.59), the same gain as round 2.
+
+Round 4 did the same with v3: 3,000 games at 20,000 iterations and 20,000
+at 2,000 (`lab/selfplay/nn-v3-*-selfplay.jsonl`), making the v4 dataset 12.2
+million positions from 110,864 games, 62% with a search value. v4 (log-loss
+0.4199 on its split) beats v3 827-766-7 over 1,600 games: 0.519
+(0.495-0.543), about +13 Elo. The loop is levelling off at this net size:
+round by round the gain went 0.562, 0.558, 0.519. `lab/nn/leaf.bin` is now
+v4 (`leaf-v4-search.bin`, `nn4-search`), which costs the same per move.
 
 ### Elo
 
@@ -427,6 +435,7 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
+| nn4-search-20k-c2 | 2635 | 109 |
 | nn3-search-20k-c2 | 2622 | 108 |
 | nn2-search-20k-c2 | 2582 | 105 |
 | nn1-20k-c2 | 2537 | 106 |
@@ -508,9 +517,9 @@ play may have no simple rule.
    iterations, c=2 against the previous one:
    - Repeat the self-play and retrain loop while it gains: round 2 (v1
      self-play, search-value labels) gained about 0.56. Round 3 self-play by
-     v2 gained 0.558 for v3. Round 4 self-play by v3 is
-     `nn-v3-*-selfplay.jsonl`; train v4 with `--target search` and test it
-     against `nn3-search-20k-c2`. The dataset grows by about 2.5 million
+     v2 gained 0.558 for v3, round 4 only 0.519 for v4, so more rounds at
+     this net size add little. Test a 256x256 net on the v4 data
+     (`leaf-v4-search-256.bin`) against `nn4-search-20k-c2`. The dataset grows by about 2.5 million
      positions a round; if it outgrows the Mac, drop the oldest logs
      (`rs-*`, `p2-*`, `scale-*`).
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
@@ -553,5 +562,6 @@ search values from its own self-play; that version, `nn2-search-20k-c2`
 `nn3-search-20k-c2` (Elo 2622) beats v2 0.558 over 800 games. Agents are
 named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
 page's lobby offers several of them with their Elo. 3858b25 fixed the
-sampler crash that stopped round 3 self-play. Next action: finish round 4
-self-play, then train and test v4 (step 1).
+sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
+(`nn4-search-20k-c2`, Elo 2635, now `leaf.bin`). Next action: test the
+256x256 net on the v4 data (step 1).
