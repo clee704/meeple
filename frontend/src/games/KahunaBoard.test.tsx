@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HistoryEntry } from '../types'
 import { KahunaBoard } from './KahunaBoard'
@@ -27,6 +27,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
 })
 
@@ -110,5 +111,43 @@ describe('KahunaBoard', () => {
     act(() => vi.advanceTimersByTime(2000))
 
     expect(screen.getByText('LALE').className).not.toContain('drawn')
+  })
+
+  it("keeps your drawn card flagged while the opponent's turn replays", () => {
+    const hand = ['ALOA', 'BARI', 'LALE']
+    const myDraw: HistoryEntry = { actor: ME, meta: { kind: 'draw_blind' } }
+    const { rerender } = render(board(observation(), []))
+    rerender(board(observation({ hand }), [myDraw]))
+    act(() => vi.advanceTimersByTime(500))
+
+    // The opponent plays at once.
+    const play: HistoryEntry = {
+      actor: OPP,
+      meta: { kind: 'place', bridge: 0, islands: ['ALOA', 'BARI'], spend: ['ALOA'] },
+    }
+    rerender(board(observation({ hand, bridges: [OPP, null], discard: ['ALOA'] }), [myDraw, play]))
+    expect(screen.getByText('LALE').className).toBe('card drawn paused')
+
+    act(() => vi.advanceTimersByTime(3000))
+    act(() => vi.advanceTimersByTime(700)) // the replay ends
+    expect(screen.getByText('LALE').className).toBe('card drawn')
+    act(() => vi.advanceTimersByTime(1900)) // 2.4 s flagged in all
+    expect(screen.getByText('LALE').className).toBe('card drawn')
+    act(() => vi.advanceTimersByTime(100))
+    expect(screen.getByText('LALE').className).toBe('card')
+  })
+
+  it('restarts the flag when your next draw lands where a flagged card is', () => {
+    const myDraw: HistoryEntry = { actor: ME, meta: { kind: 'draw_blind' } }
+    const { rerender } = render(board(observation(), []))
+    rerender(board(observation({ hand: ['ALOA', 'BARI', 'LALE'] }), [myDraw]))
+    const flagged = screen.getByText('LALE')
+
+    const skip: HistoryEntry = { actor: OPP, meta: { kind: 'skip' } }
+    rerender(board(observation({ hand: ['ALOA', 'BARI', 'KAHU', 'LALE'] }), [myDraw, skip, myDraw]))
+
+    // A new element, so its animation starts over.
+    expect(screen.getByText('KAHU')).not.toBe(flagged)
+    expect(screen.getByText('KAHU').className).toBe('card drawn')
   })
 })

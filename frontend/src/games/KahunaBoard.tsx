@@ -40,6 +40,9 @@ const SEAT_LABEL = ['var(--p0-ink)', 'var(--p1-ink)']
 const ISLAND_LABEL_DESKTOP_PX = 16
 const ISLAND_LABEL_MOBILE_PX = 14
 const MOBILE_QUERY = '(max-width: 700px)'
+// How long a card that just entered your hand stays flagged: the length of
+// the .card.drawn animation in kahuna.css.
+const DRAWN_MS = 2500
 
 // A pile of `count` cards (card 0 bottommost), top card anchored at the
 // top-left so a shrinking pile pulls in toward it; depth fans lower cards
@@ -418,8 +421,10 @@ export function KahunaBoard({
   }, [knockedOut])
 
   // Flag cards that just entered your hand — a blind draw is easy to miss.
-  // Your hand is sorted, so the newcomer is found by multiset diff.
-  const [justDrawn, setJustDrawn] = useState<number[]>([])
+  // Your hand is sorted, so the newcomer is found by multiset diff. The
+  // opponent often replies within a second of your draw, so the flag and
+  // its animation pause while their moves replay, then run to the end.
+  const [justDrawn, setJustDrawn] = useState({ cards: [] as number[], seq: 0 })
   const handKey = obs.hand.join('|')
   const prevHand = useRef(obs.hand)
   useEffect(() => {
@@ -433,14 +438,22 @@ export function KahunaBoard({
       if (at >= 0) rest.splice(at, 1)
       else added.push(i)
     })
-    setJustDrawn(added)
-    if (added.length === 0) return
-    const t = setTimeout(() => setJustDrawn([]), 2500)
-    return () => clearTimeout(t)
-    // Keyed on the hand's contents: every envelope brings a new array, and
-    // one with the same cards must not cancel the pending clear.
+    setJustDrawn((d) => ({ cards: added, seq: d.seq + 1 }))
+    // Keyed on the hand's contents: every envelope brings a new array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handKey])
+  const drawnLeft = useRef({ seq: 0, ms: DRAWN_MS })
+  useEffect(() => {
+    if (justDrawn.cards.length === 0 || presenting) return
+    if (drawnLeft.current.seq !== justDrawn.seq) drawnLeft.current = { seq: justDrawn.seq, ms: DRAWN_MS }
+    const left = drawnLeft.current
+    const resumed = Date.now()
+    const t = setTimeout(() => setJustDrawn((d) => ({ ...d, cards: [] })), left.ms)
+    return () => {
+      clearTimeout(t)
+      left.ms -= Date.now() - resumed
+    }
+  }, [justDrawn, presenting])
 
   // Island-label size in SVG user units, recomputed from the live screen
   // matrix so the rendered pixel size stays at the responsive target at any
@@ -698,23 +711,29 @@ export function KahunaBoard({
       <div>
         <h3>Your hand</h3>
         <div className="kahuna-cards">
-          {obs.hand.map((card, i) => (
-            <button
-              key={i}
-              className={[
-                'card',
-                selCards.includes(i) && 'selected',
-                justDrawn.includes(i) && 'drawn',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              aria-pressed={selCards.includes(i)}
-              disabled={!yourTurn || presenting}
-              onClick={() => toggleCard(i)}
-            >
-              {card}
-            </button>
-          ))}
+          {obs.hand.map((card, i) => {
+            const flagged = justDrawn.cards.includes(i)
+            return (
+              <button
+                // A new key per draw restarts the animation even when the
+                // new card lands where a still-flagged one was.
+                key={flagged ? `${i}.${justDrawn.seq}` : i}
+                className={[
+                  'card',
+                  selCards.includes(i) && 'selected',
+                  flagged && 'drawn',
+                  flagged && presenting && 'paused',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                aria-pressed={selCards.includes(i)}
+                disabled={!yourTurn || presenting}
+                onClick={() => toggleCard(i)}
+              >
+                {card}
+              </button>
+            )
+          })}
           {obs.hand.length === 0 && <span className="card empty"></span>}
         </div>
         {/* Shown once the opponent's turn has finished replaying, together
