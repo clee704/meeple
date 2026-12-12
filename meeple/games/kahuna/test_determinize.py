@@ -116,6 +116,25 @@ def test_forced_hidden_draws_do_not_exhaust_the_search_budget():
         assert determinize._search(flow, rng, determinize._SEARCH_BUDGET) is not None
 
 
+def test_fallback_search_runs_when_normal_attempts_fail(monkeypatch):
+    # With no step budget every normal attempt fails, so only the larger
+    # fallback search can produce the sample.
+    monkeypatch.setattr(determinize, "_SEARCH_BUDGET", 0)
+    search, budgets = determinize._search, []
+
+    def spy(flow, rng, budget):
+        choices = search(flow, rng, budget)
+        budgets.append((budget, choices is not None))
+        return choices
+
+    monkeypatch.setattr(determinize, "_search", spy)
+    state = _deal(*_DEAL).apply_action(DRAW_BLIND).apply_action(ISLANDS.index("JOJO"))
+    sample = state.resample_from_infostate(1, random.Random(0))
+    assert sample.information_state_key(1) == state.information_state_key(1)
+    assert budgets[-1] == (determinize._FALLBACK_BUDGET, True)
+    assert not any(found for _, found in budgets[:-1])
+
+
 def test_hidden_information_actually_varies_across_samples():
     # The opponent's whole hand is hidden from viewer 1 (initial deal +
     # blind draws); a determinizer that peeked at the true state or pinned
