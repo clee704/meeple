@@ -131,19 +131,17 @@ class CheckRustTest(unittest.TestCase):
         with open(out, "rb") as f, open(want, "rb") as g:
             self.assertEqual(f.read(), g.read())
 
-    def test_publish_keeps_the_net_readable(self):
+    def test_publish_gives_the_net_a_plain_write_mode(self):
+        # Under a umask that leaves group and others readable, a plain write
+        # differs from the owner-only file a mkstemp staging would publish.
+        self.addCleanup(os.umask, os.umask(0o022))
         model, sizes = self.model(8)
         out = os.path.join(self.dir, "net.bin")
-        with open(out, "wb"):
+        publish(model, sizes, out, [self.log])
+        plain = os.path.join(self.dir, "plain")
+        with open(plain, "wb"):
             pass
-        os.chmod(out, 0o640)
-        publish(model, sizes, out, [self.log])
-        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o640)
-        os.remove(out)
-        publish(model, sizes, out, [self.log])
-        umask = os.umask(0)
-        os.umask(umask)
-        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o666 & ~umask)
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), stat.S_IMODE(os.stat(plain).st_mode))
 
 
 if __name__ == "__main__":

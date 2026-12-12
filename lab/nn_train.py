@@ -22,7 +22,7 @@ import json
 import math
 import os
 import random
-import stat
+import shutil
 import struct
 import tempfile
 import zlib
@@ -168,32 +168,23 @@ def check_rust(model, path, globs, count=40) -> float:
 
 def publish(model, sizes, out, globs) -> float:
     """Write the net to `out` only once Rust loads and agrees with it; return
-    the worst logit difference. Stages to a file of its own beside `out`, so
-    concurrent runs never publish each other's unchecked weights."""
+    the worst logit difference. Stages in a directory of its own beside `out`,
+    so concurrent runs never publish each other's unchecked weights, and the
+    net gets the mode and ACL a plain write there would give it."""
     # A non-finite weight can leave every checked logit finite.
     if not all(torch.isfinite(t).all() for t in model.state_dict().values()):
         raise ValueError("non-finite weights")
-    prefix, folder = os.path.basename(out) + ".", os.path.dirname(out) or "."
-    fd, staged = tempfile.mkstemp(prefix=prefix, dir=folder)
-    os.close(fd)
+    name = os.path.basename(out)
+    staging = tempfile.mkdtemp(prefix=name + ".", dir=os.path.dirname(out) or ".")
     try:
+        staged = os.path.join(staging, name)
         save_nn(staged, model, sizes)
         worst = check_rust(model, staged, globs)
         if worst > PARITY:
             raise ValueError(f"Rust vs torch max |logit diff| {worst:.2e} > {PARITY}")
-        # mkstemp makes the file 0600: keep the net's mode, or the umask's
-        # default for a new one, so readers under other accounts keep access.
-        try:
-            mode = stat.S_IMODE(os.stat(out).st_mode)
-        except FileNotFoundError:
-            umask = os.umask(0)
-            os.umask(umask)
-            mode = 0o666 & ~umask
-        os.chmod(staged, mode)
         os.replace(staged, out)
     finally:
-        if os.path.exists(staged):
-            os.remove(staged)
+        shutil.rmtree(staging)
     return worst
 
 
