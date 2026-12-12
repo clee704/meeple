@@ -30,6 +30,10 @@ class NameTest(unittest.TestCase):
                 "fit-50k-c1-cheat-resample1-mast0.1"
             ),
             "rs:iterations=2000,rollout_plies=10,eval_scale=5": "fit-2k-c1-eval_scale5",
+            nn + "leaf-v4-search.bin,mast_island=1": "nn4-search-20k-c2-island",
+            nn + "leaf-v4-search.bin,nst=4": "nn4-search-20k-c2-nst4",
+            nn + "leaf-v4-search.bin,nst=4,mast_island=1": "nn4-search-20k-c2-island-nst4",
+            "rs:iterations=2000,mast_island=0,nst=0": "fit-2k-c1",
         }
         for s, n in cases.items():
             self.assertEqual(name(s, NOW), n, s)
@@ -57,6 +61,12 @@ class SpecTest(unittest.TestCase):
             "heur-2k-c1": "rs:iterations=2000,c=1.0,leaf=heuristic",
             "fit-20k-c2-mo": "rs:iterations=20000,c=2.0,leaf=fit,mo=1",
             "nn0-500-c1.5": "rs:iterations=500,c=1.5,leaf=nn,nn=lab/nn/leaf-v0.bin",
+            "nn4-search-20k-c2-island": (
+                "rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v4-search.bin,mast_island=1"
+            ),
+            "nn4-search-20k-c2-nst4": (
+                "rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v4-search.bin,nst=4"
+            ),
         }
         for n, s in cases.items():
             self.assertEqual(spec(n), s)
@@ -68,6 +78,9 @@ class SpecTest(unittest.TestCase):
             "nn2-result-2k-c1-plies0",
             "heur-125-c0.5-mo-resample1-mast0.1",
             "fit-50k-c3-eval_scale5-margin_weight0.5",
+            "nn4-search-20k-c2-island",
+            "nn4-search-20k-c2-nst4",
+            "nn4-search-20k-c2-mast0.25-island-nst4",
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
@@ -87,6 +100,9 @@ class SpecTest(unittest.TestCase):
             "nn1-256-20k-c2": "42f93f3",
             "nn2-search-20k-c2-cheat": "d3b5c81",
             "fit-2k-c1-plies0": "e5d8a59",
+            "nn4-search-20k-c2-island": "a0e7e6d",
+            "heur-2k-c1-nst4": "a0e7e6d",
+            "fit-2k-c1-mo-island-nst2": "a0e7e6d",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)

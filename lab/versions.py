@@ -4,7 +4,8 @@
 
 `greedy` and `random` keep their names. An `rs:` spec is named
 `<leaf>-<iterations>-c<c>` plus its non-default options in a fixed order, e.g.
-`nn2-search-20k-c2` or `fit-2k-c1-mo`: leaf `heur`, `fit` or a net tag (`nn1`,
+`nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
+`mast_island`) are bare tokens. Leaf `heur`, `fit` or a net tag (`nn1`,
 `nn1-64`, `nn2-search`; a `-128` width is dropped). Defaults are those of
 `RSAgent` when the run started. Time budgets (`seconds=`), `ismcts:`, `rules:`
 and `llm:` specs get no name. `spec(name)` is the inverse, with every setting
@@ -23,11 +24,20 @@ DEFAULTS = {
     "rollout_plies": 10,
     "resample_every": 16,
     "mast_eps": 0.5,
+    "mast_island": 0,
+    "nst": 0,
     "rollout": "trunc",
     "eval_scale": 10,
     "margin_weight": 0,
 }
-TAGS = {"rollout_plies": "plies", "resample_every": "resample", "mast_eps": "mast"}
+TAGS = {
+    "rollout_plies": "plies",
+    "resample_every": "resample",
+    "mast_eps": "mast",
+    "mast_island": "island",
+}
+# 0/1 options, named by their bare tag.
+FLAGS = {"mo", "cheat", "mast_island"}
 
 # Commit e5d8a59 (14:55:22) changed the default leaf from heuristic to fit; the
 # run started at 14:55:01 already used fit (lab/NOTES.md, phase 3 table).
@@ -54,6 +64,7 @@ COMMITS = [
     "00d88ab",
     "53901f5",
     "5921182",
+    "a0e7e6d",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -68,7 +79,12 @@ NETS = {
     "nn4-search-256": ("leaf-v4-search-256.bin", "5921182"),
 }
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
-OPTION_COMMITS = {"mo": "b6555eb", "cheat": "b0b6559"}  # others: 3b8cd13
+OPTION_COMMITS = {
+    "mo": "b6555eb",
+    "cheat": "b0b6559",
+    "mast_island": "a0e7e6d",
+    "nst": "a0e7e6d",
+}  # others: 3b8cd13
 
 MAC_WHEEL = "lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl"
 
@@ -116,7 +132,7 @@ def name(spec: str, start: str) -> str | None:
     parts.append("c" + _fmt(float(opts.pop("c", 1.0))))
     for k in [k for k in DEFAULTS if k in opts] + sorted(set(opts) - set(DEFAULTS)):
         if opts[k] != DEFAULTS.get(k):
-            parts.append(k if k in ("mo", "cheat") else TAGS.get(k, k) + _fmt(opts[k]))
+            parts.append(TAGS.get(k, k) + ("" if k in FLAGS else _fmt(opts[k])))
     return "-".join(parts)
 
 
@@ -135,8 +151,8 @@ def _parse(version: str) -> tuple[str, int, float, dict]:
     opts = {}
     tags = {TAGS.get(k, k): k for k in DEFAULTS}
     for token in tokens[at + 1 :]:
-        if token in ("mo", "cheat"):
-            opts[token] = 1
+        if tags.get(token) in FLAGS:
+            opts[tags[token]] = 1
             continue
         tag = max((t for t in tags if token.startswith(t)), key=len, default=None)
         if tag is None or token == tag:
