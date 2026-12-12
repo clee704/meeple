@@ -52,10 +52,11 @@ class NameTest(unittest.TestCase):
         self.assertEqual(name(s, "2026-12-11T23:58:00"), "nn2-search-20k-c2")
         self.assertEqual(name(s + ",nn=lab/nn/leaf.bin", "2026-12-11T20:00:00"), "nn1-20k-c2")
 
-    def test_other_net_files_keep_their_path(self):
+    def test_other_net_files_unnamed(self):
+        # Callers keep the raw spec; a path-based name would not parse back.
         nn = "rs:iterations=20000,c=2.0,leaf=nn,nn="
         for path in ("/tmp/leaf.bin", "/tmp/leaf-v2-search.bin", "lab/nn/leaf-v9.bin"):
-            self.assertEqual(name(nn + path, NOW), path + "-20k-c2", path)
+            self.assertIsNone(name(nn + path, NOW), path)
         self.assertEqual(name(nn + "./lab/nn/leaf-v0.bin", NOW), "nn0-20k-c2")
 
     def test_unrated(self):
@@ -117,10 +118,6 @@ class SpecTest(unittest.TestCase):
             self.assertEqual(commit(n), c, n)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MainTest(unittest.TestCase):
     def test_baselines(self):
         out = io.StringIO()
@@ -130,3 +127,7 @@ class MainTest(unittest.TestCase):
         ):
             main()
         self.assertIn("lab.tournament random greedy", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

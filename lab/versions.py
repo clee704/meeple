@@ -6,8 +6,8 @@
 `<leaf>-<iterations>-c<c>` plus its non-default options in a fixed order, e.g.
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
-in `NETS` (`nn1`, `nn1-64`, `nn2-search`); any other net file is tagged by its
-`nn=` path. Defaults are those of `RSAgent` when the run started. Time
+in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
+gets no name. Defaults are those of `RSAgent` when the run started. Time
 budgets (`seconds=`), `ismcts:`, `rules:` and `llm:` specs get no name.
 `spec(name)` is the inverse, with every setting explicit, and `commit(name)`
 the first commit that runs it.
@@ -108,13 +108,14 @@ def _fmt(value) -> str:
     return str(value)
 
 
-def _net_tag(path: str | None, start: str) -> str:
+def _net_tag(path: str | None, start: str) -> str | None:
     # Only the registered files carry a version's tag: another file with the
-    # same name holds other weights, so it keeps its path as a distinct tag.
+    # same name holds other weights. A path-based tag could not be parsed
+    # back by `spec`, so other files get None.
     rel = "lab/nn/leaf.bin" if path is None else os.path.relpath(ROOT / path, ROOT)
     if rel == "lab/nn/leaf.bin":
         return next(tag for until, tag in LEAF_BIN if until is None or start < until)
-    return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), path)
+    return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), None)
 
 
 def name(spec: str, start: str) -> str | None:
@@ -130,6 +131,8 @@ def name(spec: str, start: str) -> str | None:
     leaf = opts.pop("leaf", "fit" if start >= FIT_DEFAULT_SINCE else "heuristic")
     net = opts.pop("nn", None)
     tag = {"heuristic": "heur", "fit": "fit"}.get(leaf) or _net_tag(net, start)
+    if tag is None:
+        return None
     its = opts.pop("iterations", 1000)
     parts = [tag, f"{its // 1000}k" if its % 1000 == 0 else str(its)]
     parts.append("c" + _fmt(float(opts.pop("c", 1.0))))
