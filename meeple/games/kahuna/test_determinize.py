@@ -132,7 +132,8 @@ def test_fallback_search_runs_when_normal_attempts_fail(monkeypatch):
     sample = state.resample_from_infostate(1, random.Random(0))
     assert sample.information_state_key(1) == state.information_state_key(1)
     assert budgets[-1] == (determinize._FALLBACK_BUDGET, True)
-    assert not any(found for _, found in budgets[:-1])
+    normal = budgets[:-1]
+    assert normal and not any(found for _, found in normal)
 
 
 def test_hidden_information_actually_varies_across_samples():
