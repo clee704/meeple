@@ -7,6 +7,10 @@ searches with one tree per player, keyed by that player's observations
 (multiple-observer ISMCTS), instead of one tree keyed by the root player's,
 and `cheat`: true (or 1) searches the true state, both hands included, with
 nothing hidden in the tree keys, as a diagnostic; it excludes `mo`.
+`mast_island`: true (or 1) keys MAST's face-up draws by the island in the
+slot instead of the slot. `nst=N` (0 off) adds N-gram selection to the
+rollouts: an action's MAST mean is averaged with the mean of (previous player
+action, action) once that pair has N samples.
 `leaf="nn"` scores leaves with the value net in `lab/nn/leaf.bin`
 (`lab/nn_train.py`), or the file given as `nn`.
 Build the wheel as `lab/kahuna_rs/README.md` describes.
@@ -69,6 +73,8 @@ class RSAgent(Agent):
         leaf: str = "fit",
         mo: bool = False,
         cheat: bool = False,
+        mast_island: bool = False,
+        nst: int = 0,
         nn: str | None = None,
     ):
         # Weights are read here so a refit needs no rebuild.
@@ -89,6 +95,8 @@ class RSAgent(Agent):
             intercept=weights["intercept"],
             mo=bool(mo),
             cheat=bool(cheat),
+            mast_island=bool(mast_island),
+            nst=int(nst),
             nn_sizes=nn_sizes,
             nn_weights=nn_weights,
         )

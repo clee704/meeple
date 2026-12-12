@@ -51,7 +51,10 @@ fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
 /// `leaf="fit"`. `mo=True` searches with one tree per player
 /// (multiple-observer ISMCTS) instead of the root player's single tree.
 /// `cheat=True` searches the true state (both hands) with unmasked keys, as
-/// a diagnostic; it cannot be combined with `mo`. `leaf="nn"` needs
+/// a diagnostic; it cannot be combined with `mo`. `mast_island=True` keys
+/// MAST's face-up draws by the island in the slot. `nst=N` (0 off) adds
+/// N-gram selection: rollouts average an action's MAST mean with that of
+/// (previous player action, action) once the pair has N samples. `leaf="nn"` needs
 /// `nn_sizes` (layer widths, input first) and `nn_weights` (each layer's
 /// PyTorch weight, row-major, then its bias, as one flat list).
 #[pyclass(frozen, name = "Searcher")]
@@ -66,7 +69,7 @@ impl PySearcher {
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
         leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false,
-        nn_sizes=None, nn_weights=None
+        mast_island=false, nst=0, nn_sizes=None, nn_weights=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -84,6 +87,8 @@ impl PySearcher {
         intercept: f64,
         mo: bool,
         cheat: bool,
+        mast_island: bool,
+        nst: u32,
         nn_sizes: Option<Vec<usize>>,
         nn_weights: Option<Vec<f32>>,
     ) -> PyResult<Self> {
@@ -129,6 +134,8 @@ impl PySearcher {
                 nn,
                 mo,
                 cheat,
+                mast_island,
+                nst,
             },
         })
     }

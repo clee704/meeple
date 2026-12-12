@@ -18,7 +18,7 @@
 use std::time::{Duration, Instant};
 
 use crate::determinize::{compile, resample};
-use crate::engine::{Entry, Reason, State, DISCARD_BASE, NUM_ACTIONS};
+use crate::engine::{Entry, Reason, State, DISCARD_BASE, FACEUP_BASE, NUM_ACTIONS, NUM_ISLANDS};
 use crate::eval::{evaluate, logit, NUM_FEATURES};
 use crate::nn::Net;
 use crate::rng::Rng;
@@ -59,7 +59,18 @@ pub struct Params {
     /// Search the true state with unmasked keys instead of sampled worlds.
     /// Not combined with `mo`.
     pub cheat: bool,
+    /// Key MAST's face-up draws by the island in the slot instead of the slot.
+    pub mast_island: bool,
+    /// N-gram selection: in rollouts, average an action's MAST mean with the
+    /// mean of (previous player action, action) once that pair has at least
+    /// `nst` samples. 0 turns it off.
+    pub nst: u32,
 }
+
+/// MAST keys per player: one per action, then one per island for face-up
+/// draws under `mast_island`.
+const MAST_STRIDE: usize = NUM_ACTIONS + NUM_ISLANDS;
+const MAST_KEYS: usize = 2 * MAST_STRIDE;
 
 struct Node {
     children: Vec<(u16, u32)>,
@@ -120,8 +131,15 @@ pub struct Searcher<'a> {
     /// One tree per viewer. The single-tree search uses only `trees[me]`.
     trees: [Vec<Node>; 2],
     mast: Vec<(f64, u32)>,
+    /// (sum, count) per (previous MAST key, MAST key), `MAST_KEYS` squared
+    /// when `nst` is on, else empty.
+    pairs: Vec<(f64, u32)>,
     paths: [Vec<u32>; 2],
     played: Vec<u16>,
+    /// Indices into `pairs` seen in this iteration's rollout.
+    played_pairs: Vec<u32>,
+    /// The previous player action's MAST key in this rollout.
+    prev: Option<u16>,
     me: u8,
 }
 
@@ -138,9 +156,16 @@ impl<'a> Searcher<'a> {
             p,
             rng: Rng::new(seed),
             trees: [Vec::new(), Vec::new()],
-            mast: vec![(0.0, 0); 2 * NUM_ACTIONS],
+            mast: vec![(0.0, 0); MAST_KEYS],
+            pairs: if p.nst > 0 {
+                vec![(0.0, 0); MAST_KEYS * MAST_KEYS]
+            } else {
+                Vec::new()
+            },
             paths: [Vec::new(), Vec::new()],
             played: Vec::new(),
+            played_pairs: Vec::new(),
+            prev: None,
             me: 0,
         }
     }
@@ -160,6 +185,19 @@ impl<'a> Searcher<'a> {
         r0
     }
 
+    /// The MAST key of `action` by the player to move in `s`.
+    #[inline]
+    fn mast_key(&self, s: &State, action: u8) -> u16 {
+        let mut k = action as u16;
+        if self.p.mast_island && (FACEUP_BASE..FACEUP_BASE + 3).contains(&k) {
+            let island = s.face_up[(k - FACEUP_BASE) as usize];
+            if island >= 0 {
+                k = NUM_ACTIONS as u16 + island as u16;
+            }
+        }
+        s.to_move as u16 * MAST_STRIDE as u16 + k
+    }
+
     #[inline]
     fn pick(&mut self, s: &State) -> u8 {
         let legal = s.legal_actions();
@@ -167,13 +205,22 @@ impl<'a> Searcher<'a> {
         let a = if self.p.mast_eps <= 0.0 || self.rng.random() < self.p.mast_eps {
             legal[self.rng.below(legal.len())]
         } else {
-            let base = s.to_move as usize * NUM_ACTIONS;
             let mut best = [0u8; NUM_ACTIONS];
             let mut n = 0;
             let mut best_v = f64::NEG_INFINITY;
+            let nst = self.p.nst;
             for &b in legal {
-                let (sum, count) = self.mast[base + b as usize];
-                let v = if count > 0 { sum / count as f64 } else { 1.0 };
+                let k = self.mast_key(s, b) as usize;
+                let (sum, count) = self.mast[k];
+                let mut v = if count > 0 { sum / count as f64 } else { 1.0 };
+                if nst > 0 {
+                    if let Some(prev) = self.prev {
+                        let (psum, pcount) = self.pairs[prev as usize * MAST_KEYS + k];
+                        if pcount >= nst {
+                            v = (v + psum / pcount as f64) / 2.0;
+                        }
+                    }
+                }
                 if v > best_v {
                     best[0] = b;
                     n = 1;
@@ -185,13 +232,21 @@ impl<'a> Searcher<'a> {
             }
             best[self.rng.below(n)]
         };
-        self.played
-            .push(s.to_move as u16 * NUM_ACTIONS as u16 + a as u16);
+        let k = self.mast_key(s, a);
+        self.played.push(k);
+        if self.p.nst > 0 {
+            if let Some(prev) = self.prev {
+                self.played_pairs
+                    .push(prev as u32 * MAST_KEYS as u32 + k as u32);
+            }
+            self.prev = Some(k);
+        }
         a
     }
 
     /// Player 0's reward from a rollout starting at `s`.
     fn rollout(&mut self, mut s: State) -> f64 {
+        self.prev = None;
         if self.p.random_rollout {
             while !s.is_terminal() {
                 if s.is_pending() {
@@ -352,6 +407,7 @@ impl<'a> Searcher<'a> {
         self.paths[0].clear();
         self.paths[1].clear();
         self.played.clear();
+        self.played_pairs.clear();
         let mut expanded = false;
         while !s.is_terminal() && !expanded {
             if s.is_pending() {
@@ -384,8 +440,8 @@ impl<'a> Searcher<'a> {
                 self.paths[o].push(child);
                 node[o] = child;
             }
-            self.played
-                .push(mover as u16 * NUM_ACTIONS as u16 + action as u16);
+            let k = self.mast_key(&s, action);
+            self.played.push(k);
             s.apply_player(action as u16);
         }
         let r0 = if s.is_terminal() {
@@ -407,7 +463,12 @@ impl<'a> Searcher<'a> {
         if self.p.mast_eps > 0.0 {
             for &k in &self.played {
                 let stat = &mut self.mast[k as usize];
-                stat.0 += reward[k as usize / NUM_ACTIONS];
+                stat.0 += reward[k as usize / MAST_STRIDE];
+                stat.1 += 1;
+            }
+            for &k in &self.played_pairs {
+                let stat = &mut self.pairs[k as usize];
+                stat.0 += reward[k as usize % MAST_KEYS / MAST_STRIDE];
                 stat.1 += 1;
             }
         }
@@ -432,6 +493,7 @@ impl<'a> Searcher<'a> {
             tree.push(Node::new(CHANCE));
         }
         self.mast.iter_mut().for_each(|m| *m = (0.0, 0));
+        self.pairs.iter_mut().for_each(|m| *m = (0.0, 0));
         let deadline = self
             .p
             .seconds
@@ -535,7 +597,97 @@ mod tests {
             nn: None,
             mo,
             cheat,
+            mast_island: false,
+            nst: 0,
         }
+    }
+
+    /// A decision state where a face-up draw is legal.
+    fn faceup_state() -> State {
+        for seed in 0..200 {
+            let (s, _) = replay(&random_history(seed, 4 + seed as usize % 30)).unwrap();
+            let legal = s.legal_actions();
+            if legal
+                .as_slice()
+                .iter()
+                .any(|&a| (FACEUP_BASE..FACEUP_BASE + 3).contains(&(a as u16)))
+            {
+                return s;
+            }
+        }
+        panic!("no face-up draw found");
+    }
+
+    /// `mast_island` keys a face-up draw by the island in its slot, per
+    /// player; other actions, and every action without it, keep their keys.
+    #[test]
+    fn mast_island_keys_faceup_draws_by_island() {
+        let s = faceup_state();
+        let me = s.to_move as u16 * MAST_STRIDE as u16;
+        let p = params(false, false);
+        let plain = Searcher::new(&p, 0);
+        let mut q = p.clone();
+        q.mast_island = true;
+        let island = Searcher::new(&q, 0);
+        let mut checked = 0;
+        for &a in s.legal_actions().as_slice() {
+            assert_eq!(plain.mast_key(&s, a), me + a as u16);
+            let slot = (a as u16).wrapping_sub(FACEUP_BASE);
+            if slot < 3 {
+                let card = s.face_up[slot as usize];
+                assert!(card >= 0);
+                assert_eq!(
+                    island.mast_key(&s, a),
+                    me + NUM_ACTIONS as u16 + card as u16
+                );
+                checked += 1;
+            } else {
+                assert_eq!(island.mast_key(&s, a), me + a as u16);
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    /// The pair mean joins the unigram mean only once the pair has `nst`
+    /// samples.
+    #[test]
+    fn nst_uses_pairs_at_threshold() {
+        let (s, _) = replay(&random_history(3, 20)).unwrap();
+        let legal = s.legal_actions();
+        let legal = legal.as_slice();
+        let (a, b) = (legal[0], legal[1]);
+        let mut p = params(false, false);
+        p.nst = 3;
+        // Never the epsilon-random branch.
+        p.mast_eps = f64::MIN_POSITIVE;
+        let mut searcher = Searcher::new(&p, 0);
+        for &x in legal {
+            let k = searcher.mast_key(&s, x) as usize;
+            searcher.mast[k] = (-1.0, 1);
+        }
+        let ka = searcher.mast_key(&s, a) as usize;
+        let kb = searcher.mast_key(&s, b) as usize;
+        searcher.mast[ka] = (5.0, 10); // 0.5
+        searcher.mast[kb] = (4.0, 10); // 0.4, or 0.7 with a pair mean of 1
+        let prev = 7u16;
+        searcher.pairs[prev as usize * MAST_KEYS + kb] = (2.0, 2);
+        searcher.prev = Some(prev);
+        assert_eq!(searcher.pick(&s), a);
+        searcher.pairs[prev as usize * MAST_KEYS + kb] = (3.0, 3);
+        searcher.prev = Some(prev);
+        assert_eq!(searcher.pick(&s), b);
+        // pick records the pair and moves `prev` on.
+        assert_eq!(
+            searcher.played_pairs,
+            [
+                prev as u32 * MAST_KEYS as u32 + ka as u32,
+                prev as u32 * MAST_KEYS as u32 + kb as u32
+            ]
+        );
+        assert_eq!(searcher.prev, Some(kb as u16));
+        // Without a previous action only unigrams count.
+        searcher.prev = None;
+        assert_eq!(searcher.pick(&s), a);
     }
 
     /// Each tree holds only its owner's observations: the other player's

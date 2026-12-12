@@ -61,6 +61,7 @@ class KahunaRsTest(unittest.TestCase):
             "rs:iterations=200,leaf=fit",
             "rs:iterations=200,mo=1",
             "rs:iterations=200,cheat=1",
+            "rs:iterations=200,mast_island=1,nst=2",
             "rs:iterations=200,leaf=nn",
             "rs:iterations=200,leaf=nn,rollout_plies=0",
         ):
