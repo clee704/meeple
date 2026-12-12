@@ -99,6 +99,36 @@ describe('KahunaBoard', () => {
     expect(screen.getByText('Play')).toBeTruthy()
   })
 
+  it("keeps the opponent's round score up until your turn starts", () => {
+    const reportPresenting = vi.fn()
+    const held = { bridges: [ME, OPP], control: { ALOA: ME, BARI: null, COCO: null } }
+    const before = observation({ ...held, face_up: [null, 'BARI', null], pile_count: 0, discard: ['COCO', 'KAHU'] })
+    const { rerender } = render(board(before, [], { reportPresenting }))
+    // The opponent takes the last face-up card from an empty pile, which
+    // scores the round and reshuffles the discards into a new supply.
+    const take: HistoryEntry = { actor: OPP, meta: { kind: 'take_faceup', slot: 1, card: 'BARI' } }
+    const after = observation({
+      ...held,
+      opponent_hand_count: 4,
+      face_up: ['COCO', 'KAHU', null],
+      pile_count: 0,
+      scores: [1, 0],
+      scoring_count: 1,
+      round_points: [[1, 0]],
+    })
+    rerender(board(after, [take], { reportPresenting, yourTurn: true }))
+
+    act(() => vi.advanceTimersByTime(1600)) // the draw
+    expect(screen.getByText('Round 1 scored')).toBeTruthy()
+    act(() => vi.advanceTimersByTime(3999))
+    expect(screen.getByText('Round 1 scored')).toBeTruthy()
+    expect(reportPresenting).toHaveBeenLastCalledWith(true)
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(screen.queryByText('Round 1 scored')).toBeNull()
+    expect(reportPresenting).toHaveBeenLastCalledWith(false)
+  })
+
   it('clears the drawn-card highlight even when another update lands during it', () => {
     const { rerender } = render(board(observation(), []))
     const myDraw: HistoryEntry = { actor: ME, meta: { kind: 'draw_blind' } }

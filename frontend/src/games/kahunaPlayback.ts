@@ -15,9 +15,9 @@ const REVEAL_MS = 3000 // a play's spent cards, over the pre-play board
 const SETTLE_MS = 700 // the board animating to the play's result
 const DISCARD_MS = 600 // a face-down hand-limit discard (heard, not seen)
 const DRAW_MS = 1600 // the drawn card leaving the supply (the ghost's animation)
-const SCORE_HOLD_MS = 2000 // a round's scoring, before your turn starts
-// Final scoring, before the shell shows the verdict; the overlay lasts as long.
-export const FINAL_HOLD_MS = 4000
+// A scoring, before your turn starts or the shell shows the verdict; the
+// round's score overlay lasts as long.
+export const SCORE_HOLD_MS = 4000
 
 export type DrawCue = { kind: 'blind' } | { kind: 'faceup'; slot: number; card: string }
 
@@ -119,10 +119,9 @@ export function beatsFor(
     beats.push({ snap: drawn, cue: { kind: 'draw', draw: cue }, ms: DRAW_MS, historyLen })
   }
   const hold = (ms: number) => beats.push({ snap: after, cue: null, ms, historyLen: history.length })
-  if (end === 'final') hold(FINAL_HOLD_MS)
+  if (end === 'final' || reshuffled) hold(SCORE_HOLD_MS)
   // Your own knockout move: let its board animation finish before the verdict.
   else if (end === 'premature' && beats.length === 0) hold(SETTLE_MS)
-  else if (reshuffled) hold(SCORE_HOLD_MS)
   return beats
 }
 

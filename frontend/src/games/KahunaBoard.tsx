@@ -5,7 +5,7 @@ import { playSound } from '../sound'
 import type { HistoryEntry, LegalAction } from '../types'
 import type { GameRendererProps } from './registry'
 import { matchSelection, payOptionsByBridge } from './kahunaSelect'
-import { FINAL_HOLD_MS, useKahunaPlayback } from './kahunaPlayback'
+import { SCORE_HOLD_MS, useKahunaPlayback } from './kahunaPlayback'
 import type { KahunaMeta, KahunaObservation } from './kahunaTypes'
 import './kahuna.css'
 
@@ -250,7 +250,7 @@ export function KahunaBoard({
         if (env.status === 'finished') break
         actions = env.legal_actions
       }
-      if (accepted) playSound('play') // once for the whole batch (see the sounds effect)
+      if (accepted) playSound('play') // once for the whole batch
     })
 
   const discardActions = new Map(
@@ -387,7 +387,8 @@ export function KahunaBoard({
   }, [shownSig])
 
   // A scoring pause: when a scoring reaches the board, float that round's
-  // points and the running total over it for a while. Rounds 1/2 score the
+  // points and the running total over it for as long as the replay holds
+  // an opponent's scoring (SCORE_HOLD_MS). Rounds 1/2 score the
   // moment the deck runs out; round 3's deck-out only starts the two final
   // turns, and its scoring lands with the game's end. Each scoring adds a
   // round_points entry, so reloading a scored game stays quiet.
@@ -405,7 +406,7 @@ export function KahunaBoard({
     const final = scoredRounds === 3
     playSound(final ? 'game-over' : 'round')
     setRoundScore({ round: scoredRounds, delta: shown.round_points[scoredRounds - 1], total: shown.scores })
-    setTimeout(() => setRoundScore(null), final ? FINAL_HOLD_MS : 6000)
+    setTimeout(() => setRoundScore(null), SCORE_HOLD_MS)
     // Keyed on the count: a scoring is announced once, when it is shown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scoredRounds])
