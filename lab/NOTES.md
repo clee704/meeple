@@ -18,10 +18,11 @@ on `sys.path` and stubs `torch` if it is missing.
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
-opponents, by default `nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`,
-`fit-2k-c1` and `greedy`, or the names or specs given by repeated `--agent`,
-first as default; the chosen one takes the other seat; the lobby and the
-match screen show its name and its Elo as of server start), and pit the LLM player against it:
+opponents, by default `nn3-search-20k-c2`, `nn2-search-20k-c2`,
+`nn1-20k-c2`, `fit-20k-c2`, `fit-2k-c1` and `greedy`, or the names or specs
+given by repeated `--agent`, first as default; the chosen one takes the
+other seat; the lobby and the match screen show its name and its Elo as of
+server start), and pit the LLM player against it:
 
     uv run --no-project --python 3.14 --with fastapi --with uvicorn --with numpy \
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
@@ -401,6 +402,17 @@ data, differing only in the label where a search value exists (`--target`):
 - The first player wins about 60% of self-play games: 1,843 of 3,000 at
   20,000 iterations (61%), 11,883 of 20,000 at 2,000 (59%).
 
+Round 3 repeated the loop with the v2 search-value agent: 3,054 self-play
+games at 20,000 iterations, c=2, and 20,480 at 2,000, c=1
+(`lab/selfplay/nn-v2-*-selfplay*.jsonl`; the first runs stopped at the
+sampler crash, and the `-b` runs topped them up after the fix). The v3
+dataset adds them to the v2 one: 9.68 million positions from 87,864 games,
+52% with a search value (`lab/selfplay/nn-data-v3.npz`). The v3 net (same
+128x128 settings, `--target search`, validation log-loss 0.4207 on the new
+split) beats v2 446-353-1 over 800 games at 20,000 iterations, c=2: 0.558
+(0.52-0.59), the same gain as round 2. `lab/nn/leaf.bin` is now v3
+(`leaf-v3-search.bin`, `nn3-search`).
+
 ### Elo
 
 `lab.elo` fits one Bradley-Terry rating per named version to every result
@@ -415,6 +427,7 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
+| nn3-search-20k-c2 | 2622 | 108 |
 | nn2-search-20k-c2 | 2582 | 105 |
 | nn1-20k-c2 | 2537 | 106 |
 | fit-20k-c2 | 2452 | 104 |
@@ -495,9 +508,11 @@ play may have no simple rule.
    iterations, c=2 against the previous one:
    - Repeat the self-play and retrain loop while it gains: round 2 (v1
      self-play, search-value labels) gained about 0.56. Round 3 self-play by
-     v2 is `nn-v2-*-selfplay.jsonl` and `nn-v2-*-selfplay-b.jsonl` (the
-     first runs stopped at the sampler crash); train v3 with
-     `--target search` and test it against `nn2-search-20k-c2`.
+     v2 gained 0.558 for v3. Round 4 self-play by v3 is
+     `nn-v3-*-selfplay.jsonl`; train v4 with `--target search` and test it
+     against `nn3-search-20k-c2`. The dataset grows by about 2.5 million
+     positions a round; if it outgrows the Mac, drop the oldest logs
+     (`rs-*`, `p2-*`, `scale-*`).
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
 2. Contextual MAST: key face-up draws by the card's island instead of the
@@ -534,8 +549,9 @@ hands (`cheat=1`) do not make more search pay off. The value net leaf
 (`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
 over 400 games at about 0.11 s per move. Round 2 retrained the net on
 search values from its own self-play; that version, `nn2-search-20k-c2`
-(Elo 2582), beats v1 0.562 over 800 games, and the play page runs it and
-shows its name. Versions are named and rated by Elo (`lab/versions.py`,
-`lab/elo.py`). 3858b25 fixed the sampler crash that stopped round 3
-self-play. Next action: finish round 3 self-play, then train and test v3
-(step 1).
+(Elo 2582), beats v1 0.562 over 800 games. Round 3 repeated it:
+`nn3-search-20k-c2` (Elo 2622) beats v2 0.558 over 800 games. Agents are
+named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
+page's lobby offers several of them with their Elo. 3858b25 fixed the
+sampler crash that stopped round 3 self-play. Next action: finish round 4
+self-play, then train and test v4 (step 1).

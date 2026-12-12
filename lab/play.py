@@ -33,7 +33,14 @@ from meeple.ai.base import Agent
 from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
 
-DEFAULT_AGENTS = ["nn2-search-20k-c2", "nn1-20k-c2", "fit-20k-c2", "fit-2k-c1", "greedy"]
+DEFAULT_AGENTS = [
+    "nn3-search-20k-c2",
+    "nn2-search-20k-c2",
+    "nn1-20k-c2",
+    "fit-20k-c2",
+    "fit-2k-c1",
+    "greedy",
+]
 
 
 @dataclass
