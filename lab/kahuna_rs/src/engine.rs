@@ -211,18 +211,6 @@ impl State {
         self.scoring_count == 3 && self.final_turns_remaining == 0
     }
 
-    /// Player 0's net score at a terminal state (`returns()[0]`).
-    pub fn returns0(&self) -> f64 {
-        if self.premature_winner != NONE {
-            return if self.premature_winner == 0 {
-                1.0
-            } else {
-                -1.0
-            };
-        }
-        self.scores[0] - self.scores[1]
-    }
-
     /// RULES.md's tiebreak; NONE for a draw. Only meaningful when terminal.
     pub fn winner(&self) -> i8 {
         if self.premature_winner != NONE {

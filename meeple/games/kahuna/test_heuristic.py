@@ -51,6 +51,13 @@ def test_terminal_outcome_dominates_any_position():
     assert evaluate(won, 1) < evaluate(rich_position, 1)
 
 
+def test_terminal_value_follows_the_tiebreak_winner():
+    tied = dict(scores=(2.0, 2.0), scoring_count=3, final_turns_remaining=0)
+    tiebreak_win = _state(**tied, final_round_winner=1)
+    assert evaluate(tiebreak_win, 1) > 0 > evaluate(tiebreak_win, 0)
+    assert evaluate(_state(**tied), 0) == 0.0  # no tiebreak either: a draw
+
+
 def test_accepts_a_chance_pending_state():
     state = KahunaGame().new_initial_state()  # setup deal still pending
     assert evaluate(state, 0) == 0.0  # symmetric position evaluates even

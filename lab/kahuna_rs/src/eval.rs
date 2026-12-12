@@ -2,7 +2,7 @@
 //! `lab/value.py`'s fitted logit. Sums run in the Python order so the
 //! results agree to the last bit wherever libm does.
 
-use crate::engine::{State, MAJORITY, NUM_ISLANDS};
+use crate::engine::{State, MAJORITY, NONE, NUM_ISLANDS};
 
 const TERMINAL: f64 = 1000.0;
 const SCORE: f64 = 10.0;
@@ -15,8 +15,15 @@ pub const NUM_FEATURES: usize = 48;
 
 pub fn evaluate(s: &State, player: usize) -> f64 {
     if s.is_terminal() {
-        let r0 = s.returns0();
-        return TERMINAL * if player == 0 { r0 } else { -r0 };
+        // Not the net points: they are zero for a tiebreak win.
+        let w = s.winner();
+        return if w == NONE {
+            0.0
+        } else if w as usize == player {
+            TERMINAL
+        } else {
+            -TERMINAL
+        };
     }
     let opponent = 1 - player;
     let mut value = SCORE * (s.scores[player] - s.scores[opponent]);
@@ -86,4 +93,20 @@ pub fn logit(s: &State, coef: &[f64; NUM_FEATURES], intercept: f64) -> f64 {
         total += coef[k] * f[k];
     }
     intercept + total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_value_follows_the_tiebreak_winner() {
+        let mut s = State::new_initial();
+        s.scores = [2.0, 2.0];
+        s.scoring_count = 3;
+        s.final_turns_remaining = 0;
+        assert_eq!(evaluate(&s, 0), 0.0); // no tiebreak either: a draw
+        s.final_round_winner = 1;
+        assert!(evaluate(&s, 1) > 0.0 && evaluate(&s, 0) < 0.0);
+    }
 }

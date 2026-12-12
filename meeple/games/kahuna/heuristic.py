@@ -21,7 +21,11 @@ def evaluate(state: KahunaState, player: int) -> float:
     """Higher is better for `player`; antisymmetric between the players
     (every term is a player-minus-opponent difference)."""
     if state.is_terminal():
-        return _TERMINAL * state.returns()[player]
+        # Not `returns()`: its net points are zero for a tiebreak win.
+        winner = state.winner()
+        if winner is None:
+            return 0.0
+        return _TERMINAL if winner == player else -_TERMINAL
     opponent = 1 - player
     value = _SCORE * (state.scores[player] - state.scores[opponent])
     for island in ISLANDS:
