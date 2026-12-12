@@ -570,8 +570,9 @@ LLM could later explain search moves in plain words for the tactics work.
 
 - The Elo fit adds one virtual draw to each pair, which also sets a
   shutout's gap: about 1,160 Elo at 400 games and 920 at 100. A shutout on
-  a cycle drags the ratings around it and fails the fit check. If the top
-  agent beat `random` 400-0, `random` would rise from 79 to 200.
+  a cycle whose other path implies a much larger gap drags the ratings
+  around it and fails the fit check. If the top agent beat `random` 400-0,
+  `random` would rise from 79 to 200 (#34).
 - Python speed: about 5k iterations/s per core on the Mac mini since the
   engine copy fix (2.5k before); time-budget rows above predate it. The Rust
   search runs about 95 times faster.

@@ -114,8 +114,9 @@ def misfit(pairs: dict, anchor: str = ANCHOR) -> tuple[float, int, list]:
     cycle fits exactly. Standardizing divides by the root of 1 minus the pair's
     leverage, the share of its variance the fit absorbs; without it, a cycle
     can fail the chi-squared test while every pair looks within 2. The virtual
-    draw also sets a shutout's gap, so a shutout on a cycle fails the check
-    even when the games agree; the ratings along that cycle are off too."""
+    draw also sets a shutout's gap, so a shutout on a cycle whose other path
+    implies a much larger gap fails the check, and the ratings along that
+    cycle are off too."""
     names, r, cov = _fit(pairs, anchor)
     idx = {n: i for i, n in enumerate(names)}
     chi2, rated, off = 0.0, 0, []
@@ -129,7 +130,8 @@ def misfit(pairs: dict, anchor: str = ANCHOR) -> tuple[float, int, list]:
         z = (s + 0.5 - (g + 1) * p) / np.sqrt(var)
         chi2 += z * z
         lev = K * K * var * (cov[i, i] + cov[j, j] - 2 * cov[i, j])
-        if lev < 1 - 1e-6 and abs(z) > 2 * np.sqrt(1 - lev):
+        on_cycle = b in connected({k: v for k, v in pairs.items() if k != (a, b)}, a)
+        if on_cycle and abs(z) > 2 * np.sqrt(1 - lev):
             off.append((abs(z) / np.sqrt(1 - lev), (a, b, g, s / g, p)))
     return chi2, rated - len(names) + 1, [row for _, row in sorted(off, reverse=True)]
 

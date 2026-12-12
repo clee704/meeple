@@ -84,6 +84,16 @@ class MisfitTest(unittest.TestCase):
         self.assertAlmostEqual(chi2, 0, places=9)
         self.assertEqual(off, [])
 
+    def test_weak_shortcut_flags_its_whole_cycle(self):
+        # Four 399-1 steps imply a far larger gap than the 399-1 shortcut
+        # between the ends. The shortcut carries so little information that the
+        # other pairs' leverage is within 1e-6 of 1, but they still lie on the
+        # cycle, and in a single cycle every standardized residual is equal.
+        pairs = {("a", "greedy"): [400, 200.0], ("e", "greedy"): [400, 399.0]}
+        for x, y in ("ba", "cb", "dc", "ed"):
+            pairs[x, y] = [400, 399.0]
+        self.assertEqual(len(misfit(pairs)[2]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()
