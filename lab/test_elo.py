@@ -39,10 +39,10 @@ class MisfitTest(unittest.TestCase):
         }
 
     def test_flags_cycles_worst_first(self):
-        # Two cycles that share only greedy. In the 215-185 one every raw
-        # residual is 1.5, but the fit absorbs a third of each pair's
-        # variance, which leaves 2.6 standard errors.
-        pairs = self.cycle("c", "d", 215.0) | self.cycle("a", "b", 300.0)
+        # Two cycles that share only greedy. In the 212-188 one every raw
+        # residual is 1.2, but the fit absorbs two thirds of each pair's
+        # variance, which leaves 2.08 standard errors.
+        pairs = self.cycle("c", "d", 212.0) | self.cycle("a", "b", 300.0)
         pairs["a", "greedy"] = [400, 360.0]  # uneven, so expected scores differ from 0.5
         ratings = fit(pairs)
         chi2, df, off = misfit(pairs)
@@ -58,11 +58,11 @@ class MisfitTest(unittest.TestCase):
         self.assertNotAlmostEqual(off[0][4], 0.5, places=2)
 
     def test_mild_cycle_passes(self):
-        # 210-190 leaves 1.7 standard errors per pair. The chi-squared uses the
-        # fit's counts: 10 points over a variance of 401 / 4 per pair.
-        chi2, df, off = misfit(self.cycle("a", "b", 210.0))
+        # 211-189 leaves 1.90 standard errors per pair. The chi-squared uses
+        # the fit's counts: 11 points over a variance of 401 / 4 per pair.
+        chi2, df, off = misfit(self.cycle("a", "b", 211.0))
         self.assertEqual(df, 1)
-        self.assertAlmostEqual(chi2, 3 * 10**2 / (401 / 4), places=6)
+        self.assertAlmostEqual(chi2, 3 * 11**2 / (401 / 4), places=6)
         self.assertEqual(off, [])
 
     def test_cycle_consistent_with_ratings_passes(self):

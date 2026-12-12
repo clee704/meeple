@@ -525,10 +525,10 @@ and 1.1 less against `nn1-20k-c2`. Neither is significant. A net that gains
 more against its parent than against older nets would look like this, but
 these games cannot tell that from chance. The ratings above include them.
 `lab.elo` prints its fit check after the table: on all games, a chi-squared
-of 9.0 on 10 degrees of freedom, and no pair's standardized residual above 2
-(the largest, 1.9, is the nn2 match). The degrees of freedom count the
-cycles of played pairs, the only places where games can contradict the
-ratings.
+of 9.0 on 10 degrees of freedom, with no pair flagged. The degrees of
+freedom count the cycles of played pairs, the only places where games can
+contradict the ratings. The largest standardized residual, 1.9, is the nn2
+match's; `lab.elo` lists only pairs above 2.
 
 ### Time scaling
 
@@ -568,6 +568,10 @@ LLM could later explain search moves in plain words for the tactics work.
 
 ## Known weaknesses
 
+- The Elo fit adds one virtual draw to each pair, which also sets a
+  shutout's gap: about 1,160 Elo at 400 games and 920 at 100. A shutout on
+  a cycle drags the ratings around it and fails the fit check. If the top
+  agent beat `random` 400-0, `random` would rise from 79 to 200.
 - Python speed: about 5k iterations/s per core on the Mac mini since the
   engine copy fix (2.5k before); time-budget rows above predate it. The Rust
   search runs about 95 times faster.

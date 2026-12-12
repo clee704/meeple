@@ -113,7 +113,9 @@ def misfit(pairs: dict, anchor: str = ANCHOR) -> tuple[float, int, list]:
     Residuals use the fit's counts, virtual draw included, so a pair on no
     cycle fits exactly. Standardizing divides by the root of 1 minus the pair's
     leverage, the share of its variance the fit absorbs; without it, a cycle
-    can fail the chi-squared test while every pair looks within 2."""
+    can fail the chi-squared test while every pair looks within 2. The virtual
+    draw also sets a shutout's gap, so a shutout on a cycle fails the check
+    even when the games agree; the ratings along that cycle are off too."""
     names, r, cov = _fit(pairs, anchor)
     idx = {n: i for i, n in enumerate(names)}
     chi2, rated, off = 0.0, 0, []
