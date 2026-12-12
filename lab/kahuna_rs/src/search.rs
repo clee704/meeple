@@ -5,6 +5,11 @@
 //! `CHANCE_KEY + destination * 16 + island`, with the opponent's blind
 //! draw masked to island 15. Destinations 0..4 are hand0, hand1 and
 //! faceup0..2; 5..7 are faceup0..2 dealt by a reshuffle.
+//!
+//! With `Params::mo` the search is multiple-observer ISMCTS (Cowling,
+//! Powley and Whitehouse 2012): one tree per player, each keyed by that
+//! player's observations, walked in lockstep over one determinized world.
+//! The player to move selects in its own tree; the other tree follows.
 
 use std::time::{Duration, Instant};
 
@@ -38,6 +43,9 @@ pub struct Params {
     pub leaf: Leaf,
     pub coef: [f64; NUM_FEATURES],
     pub intercept: f64,
+    /// Multiple-observer search: one tree per player instead of one tree
+    /// keyed by the root player's observations.
+    pub mo: bool,
 }
 
 struct Node {
@@ -70,29 +78,35 @@ fn player_key(actor: u8, action: u8, viewer: u8) -> u16 {
 }
 
 /// Samples a chance outcome uniformly over the pile's cards and returns the
-/// observed key of the new log entry.
+/// observed key of the new log entry for viewers 0 and 1.
 #[inline]
-fn sample_chance(s: &mut State, rng: &mut Rng, me: u8) -> u16 {
+fn sample_chance(s: &mut State, rng: &mut Rng) -> [u16; 2] {
     let island = s.pile_card(rng.below(s.pile_len as usize));
     let dest = s.pending[0] as u16;
     let reshuffle = s.pending_reason == Reason::Reshuffle;
     s.apply_chance(island);
     if reshuffle {
         // Reshuffles deal only to the face-up row.
-        CHANCE_KEY + (dest + 3) * 16 + island as u16
-    } else if dest < 2 && dest != me as u16 {
-        CHANCE_KEY + dest * 16 + MASKED_CARD
+        let key = CHANCE_KEY + (dest + 3) * 16 + island as u16;
+        [key, key]
+    } else if dest < 2 {
+        // A blind draw: only the drawing player sees the island.
+        let mut keys = [CHANCE_KEY + dest * 16 + MASKED_CARD; 2];
+        keys[dest as usize] = CHANCE_KEY + dest * 16 + island as u16;
+        keys
     } else {
-        CHANCE_KEY + dest * 16 + island as u16
+        let key = CHANCE_KEY + dest * 16 + island as u16;
+        [key, key]
     }
 }
 
 pub struct Searcher<'a> {
     p: &'a Params,
     rng: Rng,
-    nodes: Vec<Node>,
+    /// One tree per viewer. The single-tree search uses only `trees[me]`.
+    trees: [Vec<Node>; 2],
     mast: Vec<(f64, u32)>,
-    path: Vec<u32>,
+    paths: [Vec<u32>; 2],
     played: Vec<u16>,
     me: u8,
 }
@@ -109,9 +123,9 @@ impl<'a> Searcher<'a> {
         Searcher {
             p,
             rng: Rng::new(seed),
-            nodes: Vec::new(),
+            trees: [Vec::new(), Vec::new()],
             mast: vec![(0.0, 0); 2 * NUM_ACTIONS],
-            path: Vec::new(),
+            paths: [Vec::new(), Vec::new()],
             played: Vec::new(),
             me: 0,
         }
@@ -164,11 +178,10 @@ impl<'a> Searcher<'a> {
 
     /// Player 0's reward from a rollout starting at `s`.
     fn rollout(&mut self, mut s: State) -> f64 {
-        let me = self.me;
         if self.p.random_rollout {
             while !s.is_terminal() {
                 if s.is_pending() {
-                    sample_chance(&mut s, &mut self.rng, me);
+                    sample_chance(&mut s, &mut self.rng);
                 } else {
                     let a = self.pick(&s);
                     s.apply_player(a as u16);
@@ -180,7 +193,7 @@ impl<'a> Searcher<'a> {
         let mut plies = 0;
         while !s.is_terminal() {
             if s.is_pending() {
-                sample_chance(&mut s, &mut self.rng, me);
+                sample_chance(&mut s, &mut self.rng);
                 continue;
             }
             if plies >= self.p.rollout_plies || s.scoring_count != start_scoring {
@@ -200,28 +213,38 @@ impl<'a> Searcher<'a> {
     }
 
     #[inline]
-    fn child(&self, node: u32, key: u16) -> Option<u32> {
-        self.nodes[node as usize]
+    fn child(&self, tree: usize, node: u32, key: u16) -> Option<u32> {
+        self.trees[tree][node as usize]
             .children
             .iter()
             .find(|&&(k, _)| k == key)
             .map(|&(_, i)| i)
     }
 
-    fn add_child(&mut self, node: u32, key: u16, mover: i8) -> u32 {
-        let index = self.nodes.len() as u32;
-        self.nodes.push(Node::new(mover));
-        self.nodes[node as usize].children.push((key, index));
+    fn add_child(&mut self, tree: usize, node: u32, key: u16, mover: i8) -> u32 {
+        let nodes = &mut self.trees[tree];
+        let index = nodes.len() as u32;
+        nodes.push(Node::new(mover));
+        nodes[node as usize].children.push((key, index));
         index
     }
 
-    fn iterate(&mut self, world: &State) {
-        let me = self.me;
-        let mut s = world.clone();
-        let mut node = 0u32;
-        self.path.clear();
-        self.played.clear();
-        let mut expanded = false;
+    /// Follows the child of `node` under `key` in `tree`, creating it if
+    /// missing; returns the child and whether it was created.
+    fn follow(&mut self, tree: usize, node: u32, key: u16, mover: i8) -> (u32, bool) {
+        match self.child(tree, node, key) {
+            Some(child) => (child, false),
+            None => (self.add_child(tree, node, key, mover), true),
+        }
+    }
+
+    /// Selects the mover's action at `node` of `tree`, keyed by the
+    /// observations of `viewer` (the tree's owner): expands an untried key
+    /// at random, else picks by UCB over the available children. Returns
+    /// the action, the child and whether it was created.
+    fn select(&mut self, tree: usize, node: u32, s: &State, viewer: u8) -> (u8, u32, bool) {
+        let mover = s.to_move;
+        let legal = s.legal_actions();
         // Keys in first-seen order over the legal actions; the masked
         // discard key gathers all of the opponent's discards.
         let mut keys = [0u16; NUM_ACTIONS];
@@ -229,87 +252,113 @@ impl<'a> Searcher<'a> {
         let mut children = [0u32; NUM_ACTIONS];
         let mut untried = [0usize; NUM_ACTIONS];
         let mut discards = [0u8; NUM_ACTIONS];
+        let mut nkeys = 0;
+        let mut ndiscards = 0;
+        let mut masked_slot = usize::MAX;
+        for &a in legal.as_slice() {
+            let key = player_key(mover, a, viewer);
+            if key & 255 == MASKED_DISCARD {
+                if masked_slot == usize::MAX {
+                    masked_slot = nkeys;
+                    keys[nkeys] = key;
+                    nkeys += 1;
+                }
+                discards[ndiscards] = a;
+                ndiscards += 1;
+            } else {
+                keys[nkeys] = key;
+                key_action[nkeys] = a;
+                nkeys += 1;
+            }
+        }
+        let mut nuntried = 0;
+        for k in 0..nkeys {
+            match self.child(tree, node, keys[k]) {
+                Some(child) => {
+                    children[k] = child;
+                    self.trees[tree][child as usize].avail += 1;
+                }
+                None => {
+                    untried[nuntried] = k;
+                    nuntried += 1;
+                }
+            }
+        }
+        let slot;
+        let child;
+        let expanded;
+        if nuntried > 0 {
+            slot = untried[self.rng.below(nuntried)];
+            child = self.add_child(tree, node, keys[slot], mover as i8);
+            self.trees[tree][child as usize].avail = 1;
+            expanded = true;
+        } else {
+            let mut best = f64::NEG_INFINITY;
+            let mut best_slot = 0;
+            let c = self.p.c;
+            let nodes = &self.trees[tree];
+            for k in 0..nkeys {
+                let ch = &nodes[children[k] as usize];
+                let visits = ch.visits as f64;
+                let u = ch.reward / visits + c * ((ch.avail as f64).ln() / visits).sqrt();
+                if u > best {
+                    best = u;
+                    best_slot = k;
+                }
+            }
+            slot = best_slot;
+            child = children[slot];
+            expanded = false;
+        }
+        let action = if slot == masked_slot {
+            discards[self.rng.below(ndiscards)]
+        } else {
+            key_action[slot]
+        };
+        (action, child, expanded)
+    }
+
+    fn iterate(&mut self, world: &State) {
+        let me = self.me as usize;
+        let mo = self.p.mo;
+        let mut s = world.clone();
+        let mut node = [0u32; 2];
+        self.paths[0].clear();
+        self.paths[1].clear();
+        self.played.clear();
+        let mut expanded = false;
         while !s.is_terminal() && !expanded {
             if s.is_pending() {
-                let key = sample_chance(&mut s, &mut self.rng, me);
-                let child = match self.child(node, key) {
-                    Some(child) => child,
-                    None => {
-                        expanded = true;
-                        self.add_child(node, key, CHANCE)
+                let keys = sample_chance(&mut s, &mut self.rng);
+                for t in 0..2 {
+                    if mo || t == me {
+                        let (child, new) = self.follow(t, node[t], keys[t], CHANCE);
+                        expanded |= new;
+                        self.paths[t].push(child);
+                        node[t] = child;
                     }
-                };
-                self.path.push(child);
-                node = child;
+                }
                 continue;
             }
             let mover = s.to_move;
-            let legal = s.legal_actions();
-            let mut nkeys = 0;
-            let mut ndiscards = 0;
-            let mut masked_slot = usize::MAX;
-            for &a in legal.as_slice() {
-                let key = player_key(mover, a, me);
-                if key & 255 == MASKED_DISCARD {
-                    if masked_slot == usize::MAX {
-                        masked_slot = nkeys;
-                        keys[nkeys] = key;
-                        nkeys += 1;
-                    }
-                    discards[ndiscards] = a;
-                    ndiscards += 1;
-                } else {
-                    keys[nkeys] = key;
-                    key_action[nkeys] = a;
-                    nkeys += 1;
-                }
+            // The single tree is keyed by the root player's observations;
+            // with `mo` the mover selects in its own tree.
+            let t = if mo { mover as usize } else { me };
+            let (action, child, new) = self.select(t, node[t], &s, t as u8);
+            expanded |= new;
+            self.paths[t].push(child);
+            node[t] = child;
+            if mo {
+                let o = 1 - t;
+                let key = player_key(mover, action, o as u8);
+                let (child, new) = self.follow(o, node[o], key, mover as i8);
+                expanded |= new;
+                self.paths[o].push(child);
+                node[o] = child;
             }
-            let mut nuntried = 0;
-            for k in 0..nkeys {
-                match self.child(node, keys[k]) {
-                    Some(child) => {
-                        children[k] = child;
-                        self.nodes[child as usize].avail += 1;
-                    }
-                    None => {
-                        untried[nuntried] = k;
-                        nuntried += 1;
-                    }
-                }
-            }
-            let slot;
-            let child;
-            if nuntried > 0 {
-                slot = untried[self.rng.below(nuntried)];
-                child = self.add_child(node, keys[slot], mover as i8);
-                self.nodes[child as usize].avail = 1;
-                expanded = true;
-            } else {
-                let mut best = f64::NEG_INFINITY;
-                let mut best_slot = 0;
-                let c = self.p.c;
-                for k in 0..nkeys {
-                    let ch = &self.nodes[children[k] as usize];
-                    let visits = ch.visits as f64;
-                    let u = ch.reward / visits + c * ((ch.avail as f64).ln() / visits).sqrt();
-                    if u > best {
-                        best = u;
-                        best_slot = k;
-                    }
-                }
-                slot = best_slot;
-                child = children[slot];
-            }
-            let action = if slot == masked_slot {
-                discards[self.rng.below(ndiscards)]
-            } else {
-                key_action[slot]
-            };
             self.played
                 .push(mover as u16 * NUM_ACTIONS as u16 + action as u16);
             s.apply_player(action as u16);
-            self.path.push(child);
-            node = child;
         }
         let r0 = if s.is_terminal() {
             self.terminal_reward(&s)
@@ -317,11 +366,14 @@ impl<'a> Searcher<'a> {
             self.rollout(s)
         };
         let reward = [r0, -r0];
-        for &n in &self.path {
-            let n = &mut self.nodes[n as usize];
-            n.visits += 1;
-            if n.mover != CHANCE {
-                n.reward += reward[n.mover as usize];
+        for t in 0..2 {
+            let nodes = &mut self.trees[t];
+            for &n in &self.paths[t] {
+                let n = &mut nodes[n as usize];
+                n.visits += 1;
+                if n.mover != CHANCE {
+                    n.reward += reward[n.mover as usize];
+                }
             }
         }
         if self.p.mast_eps > 0.0 {
@@ -347,8 +399,10 @@ impl<'a> Searcher<'a> {
                 root: Vec::new(),
             });
         }
-        self.nodes.clear();
-        self.nodes.push(Node::new(CHANCE));
+        for tree in &mut self.trees {
+            tree.clear();
+            tree.push(Node::new(CHANCE));
+        }
         self.mast.iter_mut().for_each(|m| *m = (0.0, 0));
         let deadline = self
             .p
@@ -374,9 +428,9 @@ impl<'a> Searcher<'a> {
         let mut best_visits: i64 = -1;
         let mut root = Vec::new();
         for &a in &legal {
-            let v = match self.child(0, player_key(me, a, me)) {
+            let v = match self.child(me as usize, 0, player_key(me, a, me)) {
                 Some(child) => {
-                    let ch = &self.nodes[child as usize];
+                    let ch = &self.trees[me as usize][child as usize];
                     root.push((a, ch.visits, ch.reward));
                     ch.visits as i64
                 }
@@ -396,5 +450,109 @@ impl<'a> Searcher<'a> {
             iterations: i,
             root,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::replay;
+
+    /// A history of random play ending at a player decision with a choice.
+    fn random_history(seed: u64, plies: usize) -> Vec<i64> {
+        let mut rng = Rng::new(seed);
+        let mut s = State::new_initial();
+        let mut history = Vec::new();
+        loop {
+            if s.is_terminal() {
+                return random_history(seed + 1, plies);
+            }
+            if s.is_pending() {
+                let island = s.pile_card(rng.below(s.pile_len as usize));
+                history.push(island as i64);
+                s.apply_chance(island);
+                continue;
+            }
+            let legal = s.legal_actions();
+            let legal = legal.as_slice();
+            if history.len() >= plies && legal.len() > 1 {
+                return history;
+            }
+            let a = legal[rng.below(legal.len())];
+            history.push(a as i64);
+            s.apply_player(a as u16);
+        }
+    }
+
+    fn params(mo: bool) -> Params {
+        Params {
+            iterations: 3000,
+            seconds: None,
+            c: 1.0,
+            random_rollout: false,
+            rollout_plies: 10,
+            eval_scale: 10.0,
+            margin_weight: 0.0,
+            resample_every: 16,
+            mast_eps: 0.5,
+            leaf: Leaf::Heuristic,
+            coef: [0.0; NUM_FEATURES],
+            intercept: 0.0,
+            mo,
+        }
+    }
+
+    /// Each tree holds only its owner's observations: the other player's
+    /// blind draws and face-down discards are masked, the owner's are not.
+    #[test]
+    fn mo_trees_are_keyed_by_their_owner() {
+        let p = params(true);
+        let mut seen = [[0u32; 2]; 2];
+        for seed in 0..8 {
+            let (state, entries) = replay(&random_history(seed, 10 + 6 * seed as usize)).unwrap();
+            let mut searcher = Searcher::new(&p, seed);
+            let out = searcher.search(&state, &entries).unwrap();
+            let me = state.to_move;
+            assert!(state.legal_actions().as_slice().contains(&out.action));
+            let visits: u64 = out.root.iter().map(|r| r.1 as u64).sum();
+            assert_eq!(visits, p.iterations);
+            for (v, tree) in searcher.trees.iter().enumerate() {
+                assert!(tree.len() > 1);
+                for node in tree {
+                    for &(key, _) in &node.children {
+                        if key >= CHANCE_KEY {
+                            let dest = ((key - CHANCE_KEY) / 16) as usize;
+                            let island = key % 16;
+                            if dest < 2 {
+                                assert_eq!(island == MASKED_CARD, dest != v, "tree {v} key {key}");
+                                seen[v][(dest == me as usize) as usize] += 1;
+                            }
+                        } else {
+                            let actor = (key / 256) as usize;
+                            let action = key % 256;
+                            if actor != v {
+                                assert!(action < DISCARD_BASE || action == MASKED_DISCARD);
+                            } else {
+                                assert_ne!(action, MASKED_DISCARD);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Both trees saw draws by both players, so the checks above bite.
+        assert!(seen.iter().flatten().all(|&n| n > 0), "{seen:?}");
+    }
+
+    /// Without `mo` only the root player's tree is used.
+    #[test]
+    fn single_tree_leaves_the_other_tree_empty() {
+        let p = params(false);
+        let (state, entries) = replay(&random_history(3, 20)).unwrap();
+        let mut searcher = Searcher::new(&p, 3);
+        searcher.search(&state, &entries).unwrap();
+        let me = state.to_move as usize;
+        assert!(searcher.trees[me].len() > 1);
+        assert_eq!(searcher.trees[1 - me].len(), 1);
     }
 }

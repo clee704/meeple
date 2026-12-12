@@ -17,6 +17,15 @@ The search follows the Python one step for step with its own random stream
 (xoshiro256++), so a seed does not reproduce Python's moves; the checks
 below compare the two by distribution and strength.
 
+`mo=1` (for example `rs:iterations=20000,c=2.0,mo=1`) switches to
+multiple-observer ISMCTS (Cowling, Powley and Whitehouse 2012): one tree
+per player, each keyed by that player's observations, so the opponent
+neither sees the root player's blind draws nor ignores its own. Each
+iteration walks both trees over one world sampled for the root player; the
+player to move selects in its own tree and the other tree follows, and the
+root player's tree makes the decision. Every world still holds the root
+player's real hand. Without `mo` the search is unchanged, move for move.
+
 ## Build
 
 Needs rustup's toolchain in `~/.cargo/bin`; maturin runs through uvx. From
@@ -24,8 +33,9 @@ this directory:
 
 ```bash
 export PATH=$HOME/.cargo/bin:$PATH
-# macOS (arm64)
-uvx maturin build --release -o wheels
+# macOS (arm64). Chained fixups work around the Xcode linker (ld-27106) leaving
+# the string table misaligned, which dyld rejects on import.
+uvx maturin build --release -o wheels -- -C link-arg=-Wl,-fixup_chains
 # Linux x86_64 for the server, which has no Rust toolchain
 rustup target add x86_64-unknown-linux-gnu
 uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-gnu -o wheels
@@ -56,6 +66,8 @@ uv run --no-project --python 3.14 --with $MAC python -m lab.check_kahuna_rs dete
 uv run --no-project --python 3.14 --with $MAC python -m lab.check_kahuna_rs bench
 ```
 
+`cargo test` runs the Rust unit tests, including a check that each `mo`
+tree masks the other player's blind draws and face-down discards.
 `lab/test_kahuna_rs.py` skips without the wheel. `lab/check_kahuna_rs.py`
 reads the game logs in `lab/selfplay/`.
 

@@ -53,15 +53,16 @@ class KahunaRsTest(unittest.TestCase):
 
     def test_agent_plays_legal_moves(self):
         games = [_random_game(seed) for seed in range(3)]
-        agent = make_agent("rs:iterations=200,leaf=fit")
-        self.assertIsInstance(agent, RSAgent)
-        for i, actions in enumerate(check.positions(games, 5, seed=1)):
-            s = check.state_after(actions)
-            a = agent.select_action(s, random.Random(i))
-            self.assertIn(a, s.legal_actions())
-            self.assertEqual(agent.last_iterations, 200)
-            visits = sum(ch.visits for ch in agent.last_root.children.values())
-            self.assertEqual(visits, 200)
+        for spec in ("rs:iterations=200,leaf=fit", "rs:iterations=200,mo=1"):
+            agent = make_agent(spec)
+            self.assertIsInstance(agent, RSAgent)
+            for i, actions in enumerate(check.positions(games, 5, seed=1)):
+                s = check.state_after(actions)
+                a = agent.select_action(s, random.Random(i))
+                self.assertIn(a, s.legal_actions())
+                self.assertEqual(agent.last_iterations, 200)
+                visits = sum(ch.visits for ch in agent.last_root.children.values())
+                self.assertEqual(visits, 200, spec)
 
     def test_seconds_budget_stops_early(self):
         s = check.state_after(check.positions([_random_game(0)], 1, seed=2)[0])

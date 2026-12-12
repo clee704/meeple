@@ -37,7 +37,8 @@ fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
 
 /// ISMCTS with `ISMCTSAgent`'s parameters (without `trees`/`parallel`).
 /// `coef`/`intercept` are `lab/value_weights.json`'s, required for
-/// `leaf="fit"`.
+/// `leaf="fit"`. `mo=True` searches with one tree per player
+/// (multiple-observer ISMCTS) instead of the root player's single tree.
 #[pyclass(frozen, name = "Searcher")]
 struct PySearcher {
     params: Params,
@@ -49,7 +50,7 @@ impl PySearcher {
     #[pyo3(signature = (
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
-        leaf="heuristic", coef=None, intercept=0.0
+        leaf="heuristic", coef=None, intercept=0.0, mo=false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -65,6 +66,7 @@ impl PySearcher {
         leaf: &str,
         coef: Option<Vec<f64>>,
         intercept: f64,
+        mo: bool,
     ) -> PyResult<Self> {
         let random_rollout = match rollout {
             "trunc" => false,
@@ -97,6 +99,7 @@ impl PySearcher {
                 leaf,
                 coef,
                 intercept,
+                mo,
             },
         })
     }

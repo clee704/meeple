@@ -2,7 +2,10 @@
 
 Python passes the full action history; Rust replays it with its own engine
 and searches. Same parameters and defaults as `ISMCTSAgent` without
-`trees`/`parallel`. Build the wheel as `lab/kahuna_rs/README.md` describes.
+`trees`/`parallel`, plus `mo`: true (or 1, as `lab.tournament` passes it)
+searches with one tree per player, keyed by that player's observations
+(multiple-observer ISMCTS), instead of one tree keyed by the root player's.
+Build the wheel as `lab/kahuna_rs/README.md` describes.
 """
 
 import json
@@ -43,6 +46,7 @@ class RSAgent(Agent):
         resample_every: int = 16,
         mast_eps: float = 0.5,
         leaf: str = "fit",
+        mo: bool = False,
     ):
         # Weights are read here so a refit needs no rebuild.
         weights = json.loads(_WEIGHTS.read_text())
@@ -59,6 +63,7 @@ class RSAgent(Agent):
             leaf=leaf,
             coef=weights["coef"],
             intercept=weights["intercept"],
+            mo=bool(mo),
         )
         self.last_root: Node | None = None
         self.last_iterations = 0
