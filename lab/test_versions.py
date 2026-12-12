@@ -1,0 +1,96 @@
+"""Checks of the version names in `lab/versions.py`.
+
+python3 -m unittest lab.test_versions
+"""
+
+import unittest
+
+from lab.versions import commit, name, spec
+
+NOW = "2026-12-12T10:00:00"
+
+
+class NameTest(unittest.TestCase):
+    def test_examples(self):
+        nn = "rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/"
+        cases = {
+            "greedy": "greedy",
+            "random": "random",
+            nn + "leaf-v1-128.bin": "nn1-20k-c2",
+            nn + "leaf-v1-64.bin": "nn1-64-20k-c2",
+            nn + "leaf-v1-256.bin": "nn1-256-20k-c2",
+            nn + "leaf-v2-search.bin": "nn2-search-20k-c2",
+            nn + "leaf-v0.bin": "nn0-20k-c2",
+            "rs:iterations=125": "fit-125-c1",
+            "rs:iterations=500,c=1.5": "fit-500-c1.5",
+            "rs:": "fit-1k-c1",
+            "rs:iterations=200000,c=4.0,leaf=heuristic": "heur-200k-c4",
+            "rs:iterations=2000,c=1.0,mo=1,rollout_plies=0": "fit-2k-c1-mo-plies0",
+            "rs:iterations=50000,mast_eps=0.1,resample_every=1,cheat=1": (
+                "fit-50k-c1-cheat-resample1-mast0.1"
+            ),
+            "rs:iterations=2000,rollout_plies=10,eval_scale=5": "fit-2k-c1-eval_scale5",
+        }
+        for s, n in cases.items():
+            self.assertEqual(name(s, NOW), n, s)
+
+    def test_heuristic_default_before_fit(self):
+        self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:50:00"), "heur-2k-c1")
+        self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:55:01"), "fit-2k-c1")
+
+    def test_leaf_bin_eras(self):
+        s = "rs:iterations=20000,c=2.0,leaf=nn"
+        self.assertEqual(name(s, "2026-12-11T18:00:00"), "nn0-20k-c2")
+        self.assertEqual(name(s, "2026-12-11T19:31:00"), "nn1-20k-c2")
+        self.assertEqual(name(s, "2026-12-11T23:58:00"), "nn2-search-20k-c2")
+        self.assertEqual(name(s + ",nn=lab/nn/leaf.bin", "2026-12-11T20:00:00"), "nn1-20k-c2")
+
+    def test_unrated(self):
+        for s in ("rs:iterations=100000,seconds=0.25", "ismcts:iterations=200", "rules:keep2"):
+            self.assertIsNone(name(s, NOW), s)
+
+
+class SpecTest(unittest.TestCase):
+    def test_examples(self):
+        cases = {
+            "nn2-search-20k-c2": "rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin",
+            "heur-2k-c1": "rs:iterations=2000,c=1.0,leaf=heuristic",
+            "fit-20k-c2-mo": "rs:iterations=20000,c=2.0,leaf=fit,mo=1",
+            "nn0-500-c1.5": "rs:iterations=500,c=1.5,leaf=nn,nn=lab/nn/leaf-v0.bin",
+        }
+        for n, s in cases.items():
+            self.assertEqual(spec(n), s)
+
+    def test_round_trip(self):
+        for n in (
+            "nn1-64-20k-c2",
+            "nn1-256-200k-c4-cheat",
+            "nn2-result-2k-c1-plies0",
+            "heur-125-c0.5-mo-resample1-mast0.1",
+            "fit-50k-c3-eval_scale5-margin_weight0.5",
+        ):
+            self.assertEqual(name(spec(n), NOW), n)
+            self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
+
+    def test_bad_names(self):
+        for n in ("nn9-20k-c2", "fit-2k", "fit-2k-c1-bogus3", "fit-x-c1"):
+            with self.assertRaises(ValueError, msg=n):
+                spec(n)
+
+    def test_commit(self):
+        cases = {
+            "heur-2k-c1": "3b8cd13",
+            "fit-2k-c1": "e5d8a59",
+            "heur-2k-c1-mo": "b6555eb",
+            "fit-2k-c1-cheat-mo": "b0b6559",
+            "nn1-64-20k-c2-mo": "c53c9dc",
+            "nn1-256-20k-c2": "42f93f3",
+            "nn2-search-20k-c2-cheat": "d3b5c81",
+            "fit-2k-c1-plies0": "e5d8a59",
+        }
+        for n, c in cases.items():
+            self.assertEqual(commit(n), c, n)
+
+
+if __name__ == "__main__":
+    unittest.main()

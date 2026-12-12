@@ -6,6 +6,9 @@ Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
 greedy, plus rules from lab/rules.py), or `ismcts[:key=value,...]` with keys
 from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`, or
 `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
+A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
+canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
+(or null) in `a_name`/`b_name`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
@@ -26,7 +29,10 @@ import random
 import subprocess
 import time
 
-from lab import _env  # noqa: F401
+from lab import (
+    _env,  # noqa: F401
+    versions,
+)
 from lab.ismcts import ISMCTSAgent, _player_key
 from lab.llm import LLMAgent
 from lab.rules import RuleAgent
@@ -52,8 +58,15 @@ def _coerce(value: str):
     return None if value == "None" else value
 
 
+def resolve(spec: str) -> str:
+    """The canonical spec of a version name (`lab.versions`); other specs unchanged."""
+    if ":" in spec or spec in ("greedy", "random"):
+        return spec
+    return versions.spec(spec)
+
+
 def make_agent(spec: str) -> Agent:
-    name, _, args = spec.partition(":")
+    name, _, args = resolve(spec).partition(":")
     if name == "random":
         return RandomAgent()
     if name == "greedy":
@@ -186,6 +199,7 @@ def run(
     log_path: str | None = None,
     commit: str | None = None,
 ) -> dict:
+    spec_a, spec_b = resolve(spec_a), resolve(spec_b)
     jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
     start = time.time()
     rows = []
@@ -213,9 +227,12 @@ def run(
     lo, hi = wilson(wins + 0.5 * draws, games)
     a_calls = sum(r["a_calls"] for r in rows) or 1
     b_calls = sum(r["b_calls"] for r in rows) or 1
+    begun = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start))
     return {
         "a": spec_a,
         "b": spec_b,
+        "a_name": versions.name(spec_a, begun),
+        "b_name": versions.name(spec_b, begun),
         "games": games,
         "seed": seed,
         "wins": wins,
