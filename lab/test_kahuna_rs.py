@@ -5,26 +5,25 @@ full sweep is `lab/check_kahuna_rs.py`.
         python -m unittest lab.test_kahuna_rs
 """
 
+import importlib.machinery
 import importlib.util
 import json
 import random
 import struct
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
-from lab import _env  # noqa: F401
+from lab._env import have_kahuna_rs
 from meeple.games.kahuna.engine import KahunaGame
 
-# Without the wheel, `unittest discover -s lab` imports the Rust source
-# directory lab/kahuna_rs/ as a namespace package, so check for the API.
-try:
-    import kahuna_rs
-
-    HAVE_RS = hasattr(kahuna_rs, "Searcher")
-except ImportError:
-    HAVE_RS = False
+HAVE_RS = have_kahuna_rs()
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 if HAVE_RS:
+    import kahuna_rs
+
     from lab import check_kahuna_rs as check
     from lab.rs_agent import NN_WEIGHTS, RSAgent, history, load_nn
     from lab.tournament import make_agent
@@ -148,6 +147,30 @@ class KahunaRsTest(unittest.TestCase):
         agent = RSAgent(iterations=10**9, seconds=0.05)
         agent.select_action(s, random.Random(0))
         self.assertLess(agent.last_iterations, 10**9)
+
+
+class HaveKahunaRsTest(unittest.TestCase):
+    """The gate skips only when no built extension is installed."""
+
+    def gate(self, spec, module):
+        with (
+            mock.patch("importlib.util.find_spec", return_value=spec),
+            mock.patch.dict(sys.modules, {"kahuna_rs": module}),
+        ):
+            return have_kahuna_rs()
+
+    def test_skips_without_extension(self):
+        self.assertFalse(self.gate(None, None))
+        namespace = importlib.machinery.ModuleSpec("kahuna_rs", None, is_package=True)
+        self.assertFalse(self.gate(namespace, None))
+
+    def test_broken_extension_fails(self):
+        origin = "/site/kahuna_rs/__init__.py"
+        spec = importlib.machinery.ModuleSpec("kahuna_rs", None, origin=origin)
+        with self.assertRaises(ImportError):  # sys.modules None: import fails
+            self.gate(spec, None)
+        with self.assertRaisesRegex(ImportError, "Searcher"):
+            self.gate(spec, types.ModuleType("kahuna_rs"))
 
 
 if __name__ == "__main__":

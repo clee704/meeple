@@ -8,16 +8,9 @@ import io
 import unittest
 from unittest import mock
 
-from lab import _env  # noqa: F401
+from lab._env import have_kahuna_rs
 
-# Without the wheel, `unittest discover -s lab` imports the Rust source
-# directory lab/kahuna_rs/ as a namespace package, so check for the API.
-try:
-    import kahuna_rs
-
-    HAVE_RS = hasattr(kahuna_rs, "Searcher")
-except ImportError:
-    HAVE_RS = False
+HAVE_RS = have_kahuna_rs()
 
 if HAVE_RS:
     from lab import check_kahuna_rs as check
