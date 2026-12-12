@@ -348,6 +348,28 @@ on the Mac, the rest on the server:
 - A 256x256 net (0.423 log-loss, best at epoch 2; `leaf-v1-256.bin`) is no
   better than 128x128 in games and costs 1.5 times as much per decision.
 
+Round 2 added self-play by the v1 net agent, logged with search values (the
+chosen action's win rate): 3,000 games at 20,000 iterations, c=2, and 20,000
+at 2,000, c=1 (`lab/selfplay/nn-v1-*-selfplay.jsonl`). That made 7.10
+million positions from 64,330 games, 35% with a search value
+(`lab/selfplay/nn-data-v2.npz`). Three 128x128 nets were trained on the same
+data, differing only in the label where a search value exists (`--target`):
+
+| v2 label | Validation log-loss | A W-L-D vs v1, 20k, c=2 | A score (95% CI) |
+|---|---|---|---|
+| final result | 0.4201 | 214-185-1 (400 games) | 0.536 (0.49-0.59) |
+| mean of result and search value | 0.4194 | 441-358-1 (800) | 0.552 (0.52-0.59) |
+| search value | 0.4202 | 449-349-2 (800) | 0.562 (0.53-0.60) |
+
+- The search values predict the final result better than any net: log-loss
+  0.406 and accuracy 0.792 at 20,000 iterations, 0.413 and 0.784 at 2,000,
+  against about 0.43 for the nets on the same positions.
+- All three v2 nets beat v1, by similar margins; log-loss again does not
+  separate them. `lab/nn/leaf.bin` is now the search-value net
+  (`leaf-v2-search.bin`).
+- The first player wins about 60% of self-play games: 1,843 of 3,000 at
+  20,000 iterations (61%), 11,883 of 20,000 at 2,000 (59%).
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -416,11 +438,10 @@ play may have no simple rule.
 
 1. Improve the value net, testing each version in games at 20,000
    iterations, c=2 against `leaf=nn` v1:
-   - Generate self-play with the net agent and retrain on it (repeat while
-     it gains); the current data comes from linear-leaf play.
-   - Train on search values (the chosen action's win rate, logged as
-     `values` since commit 1ce090b; `nn_train --target search|mix`) as well
-     as final results, which are noisy.
+   - Repeat the self-play and retrain loop while it gains: round 2 (v1
+     self-play, search-value labels) gained about 0.56. Round 3 self-play by
+     v2 is `nn-v2-*-selfplay.jsonl`; train v3 with `--target search` and test
+     it against v2.
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
 2. Contextual MAST: key face-up draws by the card's island instead of the
