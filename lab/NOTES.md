@@ -421,6 +421,12 @@ million positions from 110,864 games, 62% with a search value. v4 (log-loss
 round by round the gain went 0.562, 0.558, 0.519. `lab/nn/leaf.bin` is now
 v4 (`leaf-v4-search.bin`, `nn4-search`), which costs the same per move.
 
+A 256x256 net trained on the same v4 data and labels (`leaf-v4-search-256.bin`,
+`nn4-search-256`; log-loss 0.4204, 0.4294 on positions with a search value
+against 0.4296 for v4) loses to v4 386-413-1 over 800 games: 0.483
+(0.449-0.518), at 1.45 times the time per move. Width did not help on 4.6
+million positions or on 12.2 million.
+
 ### Elo
 
 `lab.elo` fits one Bradley-Terry rating per named version to every result
@@ -518,10 +524,10 @@ play may have no simple rule.
    - Repeat the self-play and retrain loop while it gains: round 2 (v1
      self-play, search-value labels) gained about 0.56. Round 3 self-play by
      v2 gained 0.558 for v3, round 4 only 0.519 for v4, so more rounds at
-     this net size add little. Test a 256x256 net on the v4 data
-     (`leaf-v4-search-256.bin`) against `nn4-search-20k-c2`. The dataset grows by about 2.5 million
-     positions a round; if it outgrows the Mac, drop the oldest logs
-     (`rs-*`, `p2-*`, `scale-*`).
+     this net size add little, and a 256x256 net on the v4 data
+     lost to v4 (0.483). The dataset grows by about 2.5 million positions
+     a round; if it outgrows the Mac, drop the oldest logs (`rs-*`, `p2-*`,
+     `scale-*`).
    - Speed up the forward pass (SIMD, f16) if inference cost starts to
      limit it; a 256x256 net and other values of c did not help.
 2. Contextual MAST: key face-up draws by the card's island instead of the
