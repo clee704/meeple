@@ -277,6 +277,26 @@ strategy fusion in the opponent's nodes does not explain the plateau by
 itself. The opponent's tree still learns only from worlds that hold the
 root player's real hand, so hidden information may still be the cause.
 
+### Cheat diagnostic
+
+`cheat=1` searches the true state: both hands are visible and only future
+draws are sampled. It runs on the server, 200 games per row, to show whether
+hidden information causes the plateau.
+
+| A | B | A W-L-D | A score (95% CI) |
+|---|---|---|---|
+| 20k, c=2, cheat | 20k, c=2 | 125-74-1 | 0.627 (0.56-0.69) |
+| 20k, c=2, cheat | 2k, c=1, cheat | 121-79-0 | 0.605 (0.54-0.67) |
+| 200k, c=4, cheat | 20k, c=2, cheat | 102-97-1 | 0.512 (0.44-0.58) |
+
+- Seeing the opponent's hand is worth about as much as going from 2,000 to
+  20,000 iterations.
+- With both hands visible, 20,000 iterations beat 2,000 by the same margin
+  as without (0.61), and 200,000 still only tie 20,000. Hidden information
+  explains why 200,000 iterations lose (0.39 without cheating) but not why
+  they fail to gain. The evaluation (leaf, rollouts, MAST) or the chance
+  branching that keeps the tree shallow limits strength past 20,000.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -345,13 +365,12 @@ play may have no simple rule.
 
 1. Make more search pay off. Strength stops rising near 20,000 iterations
    even with c retuned ("Rust scaling and c"), and separate trees do not
-   fix it ("Separate trees"). Next, find out whether hidden information
-   causes the plateau: give the search the true state (`cheat=1`) and play
-   200,000 iterations against 20,000, both cheating. If the cheating search
-   gains with budget, the fix is in how worlds are sampled (sample the
-   root player's hand from the opponent's view for the opponent's tree, or
-   infer the opponent's hand from play). If it also stops near 20,000, the
-   leaf, rollouts or MAST limit it; try a tree depth limit and step 2.
+   fix it ("Separate trees"). The search with both hands visible also
+   stops gaining at 20,000 ("Cheat diagnostic"), so improve the evaluation
+   first: steps 2 and 3, then check whether 200,000 iterations gain on
+   20,000 with `cheat=1`, which isolates evaluation from hidden information.
+   How the tree spends its iterations on draw outcomes (chance nodes keyed
+   by destination and island) is the other suspect.
 2. Contextual MAST: key face-up draws by the card's island instead of the
    slot, then try a key that adds the previous move (an n-gram). Test at
    20,000 iterations, c=2.
@@ -360,7 +379,10 @@ play may have no simple rule.
    and back up `lab/selfplay/` (gitignored; games run on a time budget
    cannot be regenerated from their seeds).
 4. Other strength ideas not yet tried: progressive bias from `evaluate` at
-   expansion, opponent-hand inference in determinizations.
+   expansion; opponent-hand inference in determinizations (seeing the
+   hand is worth about 0.63 against the same search) and sampling the
+   root player's hand from the opponent's view for the opponent's tree,
+   which may stop the loss at 200,000.
 5. Keep a fixed benchmark ladder (greedy, `rs` at 2,000 iterations and c=1,
    `rs` at 20,000 iterations and c=2) to track strength across versions.
 6. A policy/value net trained on the logged games is the longer-term path;
@@ -382,5 +404,6 @@ Phase 3 added the fitted leaf (`lab/value.py`, now the default) and the
 Rust search (`lab/kahuna_rs/`, `rs:` agents). The strongest setting found
 is `rs:iterations=20000,c=2.0` (about 0.05 s per move), and the LAN play
 page runs it. More search does not help past it ("Rust scaling and c"),
-and separate trees per player (`mo=1`) do not change that.
-Next action: the `cheat=1` budget test in step 1.
+separate trees per player (`mo=1`) do not change that, and a search that
+sees both hands (`cheat=1`) also stops gaining there.
+Next action: better evaluation (steps 2 and 3), measured with `cheat=1`.
