@@ -715,9 +715,10 @@ export function KahunaBoard({
             const flagged = justDrawn.cards.includes(i)
             return (
               <button
-                // A new key per draw restarts the animation even when the
-                // new card lands where a still-flagged one was.
-                key={flagged ? `${i}.${justDrawn.seq}` : i}
+                // Keyed by card (the hand is sorted, so equal cards sit
+                // together): a newly drawn card always gets a new element,
+                // so its highlight animates from the start.
+                key={`${card}.${i - obs.hand.indexOf(card)}`}
                 className={[
                   'card',
                   selCards.includes(i) && 'selected',

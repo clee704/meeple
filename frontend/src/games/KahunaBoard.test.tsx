@@ -150,4 +150,20 @@ describe('KahunaBoard', () => {
     expect(screen.getByText('KAHU')).not.toBe(flagged)
     expect(screen.getByText('KAHU').className).toBe('card drawn')
   })
+
+  it('keeps focus on your drawn card when its flag clears', () => {
+    const myDraw: HistoryEntry = { actor: ME, meta: { kind: 'draw_blind' } }
+    const hand = ['ALOA', 'BARI', 'LALE']
+    const { rerender } = render(board(observation(), []))
+    rerender(board(observation({ hand }), [myDraw]))
+    // The opponent skips at once, so the turn is yours while LALE is flagged.
+    const skip: HistoryEntry = { actor: OPP, meta: { kind: 'skip' } }
+    rerender(board(observation({ hand }), [myDraw, skip], { yourTurn: true }))
+    screen.getByText('LALE').focus()
+
+    act(() => vi.advanceTimersByTime(2500))
+
+    expect(screen.getByText('LALE').className).toBe('card')
+    expect(document.activeElement).toBe(screen.getByText('LALE'))
+  })
 })
