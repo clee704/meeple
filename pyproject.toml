@@ -63,14 +63,13 @@ paths = ["meeple"]
 min_confidence = 80
 
 [tool.deptry]
-known_first_party = ["meeple"]
+# kahuna_rs is built from lab/kahuna_rs/ and installed per run with `uv run --with`.
+known_first_party = ["meeple", "kahuna_rs"]
 
 [tool.deptry.per_rule_ignores]
 # pytest/open-spiel are dev-only but imported from co-located test_*.py files,
 # which deptry doesn't auto-detect as tests outside a tests/ directory.
 DEP004 = ["pytest", "open-spiel"]
-# Built from lab/kahuna_rs/ and installed per run with `uv run --with`.
-DEP001 = ["kahuna_rs"]
 
 [tool.importlinter]
 root_package = "meeple"
