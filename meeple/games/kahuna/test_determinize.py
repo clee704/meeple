@@ -140,13 +140,49 @@ def _brute_force(flow: determinize._Flow) -> dict[tuple[str, ...], Fraction]:
     return {choices: Fraction(weight, total) for choices, weight in weights.items()}
 
 
-def _flow_of(state: KahunaState, viewer: int) -> determinize._Flow:
+def _entries(state: KahunaState) -> list:
     entries = []
     node = state.log
     while node is not None:
         entries.append(node)
         node = node.parent
-    return determinize._compile(entries[::-1], viewer)
+    return entries[::-1]
+
+
+def _flow_of(state: KahunaState, viewer: int) -> determinize._Flow:
+    return determinize._compile(_entries(state), viewer)
+
+
+def test_thinning_keeps_the_total_within_a_step_per_state():
+    # Mostly small weights, plus one heavy state that takes many points.
+    table = {key: Fraction(key % 7 + 1) for key in range(3 * determinize.CAP)}
+    table[5] = Fraction(20_000)
+    total = sum(table.values())
+    kept = determinize._thin(table)
+    assert len(kept) <= determinize.CAP
+    assert sum(kept.values()) == total
+    for key, weight in table.items():
+        assert abs(kept.get(key, 0) - weight) <= total / determinize.CAP
+
+
+def test_blind_draws_after_discarding_stay_within_the_cap():
+    # Seat 0 discards its whole hand face down and draws blind while seat 1
+    # waits: without thinning, seat 1's tables pass the cap within a few
+    # turns and keep growing.
+    rng = random.Random(0)
+    state = resolve_chance(KahunaGame().new_initial_state(), rng)
+    for _ in range(12):
+        legal = state.legal_actions()
+        if state.to_move == 0:
+            discards = [action for action in legal if action >= DISCARD_BASE]
+            action = discards[0] if discards else DRAW_BLIND if DRAW_BLIND in legal else legal[0]
+        else:
+            action = SKIP if SKIP in legal else legal[0]
+        state = resolve_chance(state.apply_action(action), rng)
+    prepared = determinize._prepare(_flow_of(state, viewer=1), 1.0)
+    assert max(map(len, [*prepared.before.values(), prepared.final])) <= determinize.CAP
+    for seed in range(5):
+        _assert_consistent(state.resample_from_infostate(1, random.Random(seed)), state, 1)
 
 
 # Six cards, two per island: hidden draws on both sides of a reshuffle,

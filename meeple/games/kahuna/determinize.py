@@ -1,5 +1,5 @@
 """ISMCTS determinization for Kahuna (`KahunaState.resample_from_infostate`):
-sample a full state from the exact posterior over the worlds consistent with
+sample a full state from the posterior over the worlds consistent with
 everything a viewer has observed, by replaying the state's public action log
 from a fresh initial state with the hidden identities re-sampled.
 
@@ -30,6 +30,11 @@ earlier draws when more of its copies were there.
    card, and a reshuffle folds X and the open discards into the new pile.
    The pass depends only on (log, viewer), so it is cached for ISMCTS,
    which resamples many times from one root.
+   After each decision op, a table of more than `CAP` states is thinned
+   (`_thin`), so sampling is exact while the tables fit and a deterministic
+   particle approximation beyond. Real games stay well under the cap (the
+   largest table measured is 3,410 states); histories with many blind
+   draws or hidden discards in one epoch would otherwise grow without bound.
 3. `_sample` samples backward: a final state in proportion to its weight,
    then, op by op, the predecessor in proportion to its forward weight times
    the transition weight, which reads off each hidden identity.
@@ -43,9 +48,11 @@ determinization belongs in `ai/`, layered over this sampler (see the
 """
 
 import random
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import accumulate
 
 from meeple.framework.game import CHANCE, Action
 from meeple.games.kahuna.engine import (
@@ -177,12 +184,40 @@ def _shifted(counts: tuple[int, ...], island: int, delta: int) -> tuple[int, ...
     return counts[:island] + (counts[island] + delta,) + counts[island + 1 :]
 
 
+# The most states a forward table keeps after a decision op.
+CAP = 4096
+
+
+def _thin(table: dict[_State, float]) -> dict[_State, float]:
+    """Deterministic systematic resampling down to at most `CAP` states:
+    with step = total / CAP, the points (k + 1/2) * step, k < CAP, fall on
+    the states' cumulative weights in key order, and each state hit keeps
+    hits * step. The total stays the same and each kept weight is within one
+    step of the original. A table within the cap is returned as is."""
+    if len(table) <= CAP:
+        return table
+    total = sum(table.values())
+    step = total / CAP
+    kept: dict[_State, float] = {}
+    cumulative, point = 0, 0
+    for key in sorted(table):
+        cumulative += table[key]
+        first = point
+        while point < CAP and (2 * point + 1) * step / 2 < cumulative:
+            point += 1
+        if point > first:
+            kept[key] = (point - first) * step
+    return kept
+
+
 @dataclass
 class _Prepared:
     ops: list[_Op]
     unknown: list[tuple[int, ...]]  # U before each op
     before: dict[int, dict[_State, float]]  # forward table before each decision op
     final: dict[_State, float]
+    final_states: list[_State]  # `final`'s states...
+    final_cumulative: list[float]  # ...and their cumulative weights
 
 
 def _prepare(flow: _Flow, one) -> _Prepared:
@@ -251,8 +286,12 @@ def _prepare(flow: _Flow, one) -> _Prepared:
         if kind in ("draw_seen", "draw_hidden", "discard_hidden"):
             total = sum(following.values())
             following = {key: weight / total for key, weight in following.items()}
+        if kind in ("draw_hidden", "discard_hidden"):
+            following = _thin(following)
         table = following
-    return _Prepared(flow.ops, unknown_before, before, table)
+    return _Prepared(
+        flow.ops, unknown_before, before, table, list(table), list(accumulate(table.values()))
+    )
 
 
 def _predecessors(
@@ -303,7 +342,9 @@ def _pick(options: list, rng: random.Random):
 def _sample(prepared: _Prepared, rng: random.Random) -> tuple[list[str], dict[int, str]]:
     """Backward sampling. Returns the hidden draw identities in op order
     and the hidden discard identities by log-entry index."""
-    state, _ = _pick(list(prepared.final.items()), rng)
+    cumulative = prepared.final_cumulative
+    index = bisect_right(cumulative, rng.random() * cumulative[-1])
+    state = prepared.final_states[min(index, len(cumulative) - 1)]
     draw_choices: list[str] = []
     discard_choices: dict[int, str] = {}
     for position in reversed(range(len(prepared.ops))):
