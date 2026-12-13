@@ -53,10 +53,13 @@ FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
 # 0af4e09 itself. 57531e2 through 4f78409 name a run `-exact` by its start
 # time (`EXACT_SINCE`, 0af4e09's commit time) whatever its build samples;
 # a3bea6d onward names by the code's flag and records it in
-# `a_exact`/`b_exact`. EXACT_COMMIT, 9122fde, is the first commit with the
-# current sampler (cap 1 << 20). A name without `-exact` means the old
-# sampler, which runs at commits before 0af4e09.
-EXACT_COMMIT = "9122fde"
+# `a_exact`/`b_exact`. 9122fde has the current sampler (cap 1 << 20), but
+# its wheel reports only `EXACT_SAMPLER`, like the interim wheels capped at
+# 4,096 states, so `lab.tournament` rejects it. EXACT_COMMIT, fad95a6, is
+# the first commit whose wheel reports the current sampler (`SAMPLER` 1).
+# A name without `-exact` means the old sampler, which runs at commits
+# before 0af4e09.
+EXACT_COMMIT = "fad95a6"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
 LEAF_BIN = [
@@ -80,7 +83,7 @@ COMMITS = [
     "53901f5",
     "5921182",
     "a0e7e6d",
-    "9122fde",
+    "fad95a6",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),

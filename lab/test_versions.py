@@ -130,7 +130,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-island": "a0e7e6d",
             "heur-2k-c1-nst4": "a0e7e6d",
             "fit-2k-c1-mo-island-nst2": "a0e7e6d",
-            "nn4-search-20k-c2-island-exact": "9122fde",
+            "nn4-search-20k-c2-island-exact": "fad95a6",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)
