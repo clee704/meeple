@@ -19,6 +19,8 @@
 //!    weight, normalized after each weighted op, and the table before each
 //!    decision op. Callers compile once per search root. After each decision
 //!    op a table of more than `CAP` states is thinned (`thin`); see `CAP`.
+//!    The cap is large enough that sampling is exact on every history
+//!    measured.
 //! 2. `Flow::sample` samples backward: a final state in proportion to its
 //!    weight, then op by op the predecessor in proportion to its forward
 //!    weight times the transition weight, which reads off each hidden
@@ -94,12 +96,16 @@ fn add(table: &mut Table, key: Key, weight: f64) {
 }
 
 /// The most states a forward table keeps after a decision op. Sampling is
-/// exact while the tables fit. Beyond that it is a deterministic particle
-/// approximation, and `Flow::new` redoes the pass exactly when later
-/// evidence rules out every kept state. Python thins in `(hand, hidden)`
-/// tuple order while this sorts packed keys, so the two languages' thinned
-/// tables differ once the cap is reached.
-const CAP: usize = 4096;
+/// exact while every table fits, which covers every history measured: the
+/// largest table seen, over 278 discard-heavy histories, held 884,238
+/// states and took 0.32 s and about 100 MiB to filter. A history whose
+/// largest table held 542,220 states took 0.09 s and about 25 MiB here
+/// (18.6 s and 535 MiB in Python). Beyond the cap the pass is a
+/// deterministic particle approximation, and `Flow::new` redoes it exactly
+/// when later evidence rules out every kept state. Python thins in
+/// `(hand, hidden)` tuple order while this sorts packed keys, so the two
+/// languages' thinned tables differ once the cap is reached.
+const CAP: usize = 1 << 20;
 
 /// Deterministic systematic resampling down to at most `cap` states: with
 /// step = total / cap, the points (k + 1/2) * step, k < cap, fall on the
@@ -730,18 +736,71 @@ mod tests {
         }
     }
 
+    /// A replay whose exact tables reach 542,220 states, for viewer 1.
+    const LARGE: [i64; 42] = [
+        3, 4, 4, 6, 7, 8, 9, 10, 11, 135, 5, 139, 135, 5, 139, 143, 144, 144, 145, 145, 135, 7,
+        139, 135, 8, 139, 135, 9, 139, 135, 10, 139, 135, 11, 139, 29, 41, 42, 36, 48, 135, 6,
+    ];
+
+    fn largest_table(flow: &Flow) -> usize {
+        flow.before
+            .iter()
+            .map(|table| table.len())
+            .chain([flow.finals.len()])
+            .max()
+            .unwrap()
+    }
+
+    /// The exact final hand marginal of island index 6 here is 1/13. Python's
+    /// pass thinned to 4096 states gives it 0; this one's comes out empty
+    /// and is redone exactly. The cap keeps the first pass exact.
+    #[test]
+    fn the_cap_keeps_a_large_history_exact() {
+        let (_, entries) = replay(&LARGE).unwrap();
+        let flow = compile(&entries, 1);
+        assert!(largest_table(&flow) < CAP);
+        let mut previous = 0.0;
+        let mut marginal = 0.0;
+        for (&key, &cumulative) in flow.finals.iter().zip(&flow.cumulative) {
+            marginal += (cumulative - previous) * count(key, 0, 6) as f64;
+            previous = cumulative;
+        }
+        marginal /= previous;
+        assert!((marginal - 1.0 / 13.0).abs() < 1e-9, "{marginal}");
+    }
+
+    /// `Flow::new` must keep the thinned pass when it leaves a final state.
+    /// Seat 0 discards its hand face down and draws blind while seat 1
+    /// waits: the exact tables reach 84,204 states.
+    #[test]
+    fn filtering_thins_when_the_thinned_pass_fits_the_log() {
+        let (_, entries) = replay(&[
+            10, 8, 4, 2, 6, 4, 9, 3, 5, 135, 7, 139, 135, 11, 139, 144, 147, 148, 150, 151, 135, 5,
+            139, 135, 1,
+        ])
+        .unwrap();
+        let ops = compile(&entries, 1).ops;
+        let cap = 4096;
+        assert!(largest_table(&Flow::filter(ops.clone(), [2; NUM_ISLANDS], None)) > cap);
+        let flow = Flow::new(ops, [2; NUM_ISLANDS], cap);
+        assert!(!flow.finals.is_empty());
+        assert!(largest_table(&flow) <= cap);
+    }
+
     #[test]
     fn thinning_keeps_the_total_within_a_step_per_state() {
         // Mostly small weights, plus one heavy state that takes many points.
+        // A small cap keeps the table small.
+        let cap = 4096;
         let mut table = Table::default();
-        for key in 0..3 * CAP as Key {
+        for key in 0..3 * cap as Key {
             table.insert(key, (key % 7 + 1) as f64);
         }
         table.insert(5, 20_000.0);
         let total: f64 = table.values().sum();
-        let step = total / CAP as f64;
-        let kept = thin(table.clone(), CAP);
-        assert!(kept.len() <= CAP);
+        let step = total / cap as f64;
+        let kept = thin(table.clone(), cap);
+        assert!(kept.len() <= cap);
         assert!((kept.values().sum::<f64>() - total).abs() < 1e-9 * total);
         for (key, weight) in &table {
             let diff = (kept.get(key).copied().unwrap_or(0.0) - weight).abs();

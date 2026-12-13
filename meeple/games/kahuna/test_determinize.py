@@ -203,21 +203,25 @@ def test_true_hidden_state_keeps_positive_forward_weight(game_seed, viewer):
 
 
 def test_thinning_keeps_the_total_within_a_step_per_state():
-    # Mostly small weights, plus one heavy state that takes many points.
-    table = {key: Fraction(key % 7 + 1) for key in range(3 * determinize.CAP)}
+    # Mostly small weights, plus one heavy state that takes many points. A
+    # small cap keeps the table small.
+    cap = 4096
+    table = {key: Fraction(key % 7 + 1) for key in range(3 * cap)}
     table[5] = Fraction(20_000)
     total = sum(table.values())
-    kept = determinize._thin(table, determinize.CAP)
-    assert len(kept) <= determinize.CAP
+    kept = determinize._thin(table, cap)
+    assert len(kept) <= cap
     assert sum(kept.values()) == total
     for key, weight in table.items():
-        assert abs(kept.get(key, 0) - weight) <= total / determinize.CAP
+        assert abs(kept.get(key, 0) - weight) <= total / cap
 
 
-def test_blind_draws_after_discarding_stay_within_the_cap():
+def test_blind_draws_after_discarding_stay_within_the_cap(monkeypatch):
     # Seat 0 discards its whole hand face down and draws blind while seat 1
-    # waits: without thinning, seat 1's tables pass the cap within a few
-    # turns and keep growing.
+    # waits: without thinning, seat 1's tables pass a small cap of 4096
+    # within a few turns and keep growing (to 84,204 states here, which the
+    # real cap keeps exact). Resampling must take the thinned pass.
+    cap = 4096
     rng = random.Random(0)
     state = resolve_chance(KahunaGame().new_initial_state(), rng)
     for _ in range(12):
@@ -228,10 +232,15 @@ def test_blind_draws_after_discarding_stay_within_the_cap():
         else:
             action = SKIP if SKIP in legal else legal[0]
         state = resolve_chance(state.apply_action(action), rng)
-    prepared = determinize._prepare(_flow_of(state, viewer=1), 1.0, determinize.CAP)
-    assert max(map(len, [*prepared.before.values(), prepared.final])) <= determinize.CAP
+    exact = determinize._prepare(_flow_of(state, viewer=1), 1.0, None)
+    assert max(map(len, [*exact.before.values(), exact.final])) > cap
+    monkeypatch.setattr(determinize, "CAP", cap)
+    monkeypatch.setattr(determinize, "_cached", None)
     for seed in range(5):
         _assert_consistent(state.resample_from_infostate(1, random.Random(seed)), state, 1)
+    prepared = determinize._cached[3]
+    assert prepared.final
+    assert max(map(len, [*prepared.before.values(), prepared.final])) <= cap
 
 
 def test_thinning_that_rules_out_every_world_is_redone_exactly():

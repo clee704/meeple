@@ -32,7 +32,8 @@ earlier draws when more of its copies were there.
    which resamples many times from one root.
    After each decision op, a table of more than `CAP` states is thinned
    (`_thin`); see `CAP`. Histories with many blind draws or hidden discards
-   in one epoch would otherwise grow without bound.
+   in one epoch would otherwise grow without bound. The cap is large
+   enough that sampling is exact on every history measured.
 3. `_sample` samples backward: a final state in proportion to its weight,
    then, op by op, the predecessor in proportion to its forward weight times
    the transition weight, which reads off each hidden identity.
@@ -185,12 +186,16 @@ def _shifted(counts: tuple[int, ...], island: int, delta: int) -> tuple[int, ...
 
 
 # The most states a forward table keeps after a decision op. Sampling is
-# exact while the tables fit. Beyond that it is a deterministic particle
-# approximation, and `_filter` redoes the pass exactly when later evidence
-# rules out every kept state. This sorts `(hand, hidden)` tuples while the
-# Rust port sorts packed keys, so their thinned tables differ once the cap
-# is reached.
-CAP = 4096
+# exact while every table fits, which covers every history measured: the
+# largest table seen, over 278 discard-heavy histories, held 884,238
+# states. Exactness costs time and memory: a history whose largest table
+# held 542,220 states took 18.6 s and 535 MiB here (0.09 s and about
+# 25 MiB in the Rust port). Beyond the cap the pass is a deterministic
+# particle approximation, and `_filter` redoes it exactly when later
+# evidence rules out every kept state. This sorts `(hand, hidden)` tuples
+# while the Rust port sorts packed keys, so their thinned tables differ
+# once the cap is reached.
+CAP = 1 << 20
 
 
 def _thin(table: dict[_State, float], cap: int) -> dict[_State, float]:
