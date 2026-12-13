@@ -508,9 +508,9 @@ samples, averages its mean with the move's own. Same settings as above:
 - Island keys make no difference. NST gains about +23 Elo at 3% more time
   per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
   The two gains do not add up.
-- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the play page's default
-  opponent. It ties `nn4-search-20k-c2-nst4` (2661) as the strongest agent;
-  the two have not played each other.
+- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
+  `nn4-search-20k-c2-nst4` (2661) as the strongest agent; the two have not
+  played each other. Its `-exact` twin is the play page's default opponent.
 
 ### Elo
 
@@ -526,12 +526,13 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
-| nn4-search-20k-c2-mast0.25-nst4 | 2655 | 103 |
+| nn4-search-20k-c2-mast0.25-nst4 | 2656 | 103 |
 | nn4-search-20k-c2-mast0.25 | 2654 | 107 |
+| nn4-search-20k-c2-mast0.25-nst4-exact | 2648 | 105 |
 | nn4-search-20k-c2 | 2638 | 104 |
 | nn3-search-20k-c2 | 2628 | 104 |
 | nn4-search-256-20k-c2 | 2626 | 107 |
-| nn2-search-20k-c2 | 2596 | 103 |
+| nn2-search-20k-c2 | 2594 | 103 |
 | nn1-20k-c2 | 2551 | 104 |
 | fit-20k-c2 | 2457 | 103 |
 | fit-2k-c1 | 2371 | 99 |
@@ -560,10 +561,29 @@ and 1.1 less against `nn1-20k-c2`. Neither is significant. A net that gains
 more against its parent than against older nets would look like this, but
 these games cannot tell that from chance. The ratings above include them.
 `lab.elo` prints its fit check after the table: on all games, a chi-squared
-of 9.0 on 10 degrees of freedom, with no pair flagged. The degrees of
-freedom count the cycles of played pairs, the only places where games can
-contradict the ratings. The largest standardized residual, 1.9, is the nn2
-match's; `lab.elo` lists only pairs above 2.
+of 9.5 on 11 degrees of freedom. The degrees of freedom count the cycles of
+played pairs, the only places where games can contradict the ratings.
+`lab.elo` lists the pairs whose standardized residual exceeds 2; the only
+one is the nn2 match above, at 2.02 (1.9 before the exact sampler's games
+below added a cycle through it).
+
+### Exact sampler
+
+The exact sampler (#32) played the old one on 2026-12-13 through build seats
+(`@dc12b4f`), on the server with seeds 351 and 352 (logs
+`lab/selfplay/xb-*.jsonl`). The old side ran from the build of dc12b4f;
+results name 516d4d3, whose play code matches the commit that ran them.
+
+| Match | Games | Score of the first | 95% |
+|---|---:|---:|---|
+| `nn4-search-20k-c2-mast0.25-nst4` (old) vs its `-exact` twin | 800 | 0.518 | 0.483-0.553 |
+| `nn4-search-20k-c2-mast0.25-nst4-exact` vs `nn2-search-20k-c2` (old) | 400 | 0.590 | 0.541-0.637 |
+
+The direct match puts the exact sampler 13 Elo below the old one (-37 to
++12), and against `nn2-search-20k-c2` it scored 0.590 where the old agent
+scored 0.546 ("Elo"); neither difference is significant. The fit rates the
+exact agent 2648 against the old one's 2656. At 20,000 iterations, the old
+sampler's bias costs no measurable strength.
 
 ### Time scaling
 
@@ -665,10 +685,8 @@ play may have no simple rule.
    (0.09 s, 88 MiB, release build); one with six reaches 1,122,576, thins
    once, and gives the opponent's last blind draw a 12.6% chance of being
    ALOA against the exact 2/13 (15.4%). The old cap of 4,096 states was
-   exceeded in 1 of 800 self-play positions measured. Measuring the exact sampler against the old one
-   needs old and new builds in one match, which the cross-build seats of
-   the next PR provide; plain `lab.tournament` rejects that pair in
-   either build.
+   exceeded in 1 of 800 self-play positions measured. Against the old
+   sampler it showed no measurable change in strength ("Exact sampler").
    - Next for the sampler, in its own PR: a lumped filter. Islands that no
      op has mentioned yet are interchangeable, so the filter can count how
      many of them have each (hand, hidden) pattern instead of listing every
@@ -717,7 +735,7 @@ hands (`cheat=1`) do not make more search pay off. The value net leaf
 (`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
 over 400 games at about 0.11 s per move. Round 2 retrained the net on
 search values from its own self-play; that version, `nn2-search-20k-c2`
-(Elo 2596), beats v1 0.562 over 800 games. Round 3 repeated it:
+(Elo 2594), beats v1 0.562 over 800 games. Round 3 repeated it:
 `nn3-search-20k-c2` (Elo 2628) beats v2 0.558 over 800 games. Agents are
 named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
 page's lobby offers several of them with their Elo. 3858b25 fixed the
@@ -725,11 +743,10 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 (`nn4-search-20k-c2`, Elo 2638, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
-gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) ties
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
 `nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. The sampler
 now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
-`nn4-search-20k-c2-mast0.25-nst4-exact`. Next action: measure the exact
-sampler against `nn4-search-20k-c2-mast0.25-nst4` with the cross-build
-seats of the next PR (step 3), then a policy prior trained on the logged
-root visits (step 6).
+`nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
+strongly as the old sampler's agent ("Exact sampler"). Next action: a policy
+prior trained on the logged root visits (step 6).
