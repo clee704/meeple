@@ -636,9 +636,9 @@ play may have no simple rule.
    largest table over 278 discard-heavy histories held 884,238 states
    (0.32 s and about 100 MiB in Rust), and a replay with 542,220 took
    0.09 s and about 25 MiB in Rust, 18.6 s and 535 MiB in Python. The
-   old cap of 4,096 states biased legal play: on that replay it gave an
-   island the exact posterior puts at 1/13 in the opponent's hand a
-   probability of 0. Measuring the exact sampler against the old one
+   old cap of 4,096 states biased legal play: on that replay the
+   opponent's expected final count of one island is 1/13, but Python's
+   thinned pass made it 0. Measuring the exact sampler against the old one
    needs old and new builds in one match, which the cross-build seats of
    the next PR provide; plain `lab.tournament` rejects that pair in
    either build.
