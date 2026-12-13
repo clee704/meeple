@@ -74,8 +74,13 @@ def resolve(spec: str) -> str:
 def exact_sampler(spec: str) -> bool:
     """Whether the seat for resolved `spec` samples worlds exactly. An `rs:`
     seat asks the loaded kahuna_rs wheel, whose file name is reused across
-    builds, so an old wheel (without the flag) counts as the old sampler."""
-    if spec.partition(":")[0] != "rs":
+    builds, so an old wheel (without the flag) counts as the old sampler.
+    A `rules:` seat with a base goes by its base."""
+    kind, _, args = spec.partition(":")
+    base = args.partition("@")[2] if kind == "rules" else ""
+    if base:
+        return exact_sampler(resolve(base))
+    if kind != "rs":
         return EXACT_SAMPLER
     import kahuna_rs  # imported here because it needs the wheel
 
@@ -85,7 +90,11 @@ def exact_sampler(spec: str) -> bool:
 def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
     """The resolved spec, version name and exact-sampler flag of the seat for
     `arg` in a run started at `start` (ISO). Raises ValueError when `arg` is
-    a version name this seat would not get, since its sampler differs."""
+    a version name this seat would not get, since its sampler differs; a
+    `rules:` seat's base is checked the same way."""
+    kind, _, args = arg.partition(":")
+    if kind == "rules" and "@" in args:
+        seat(args.partition("@")[2], start)
     spec = resolve(arg)
     exact = exact_sampler(spec)
     got = versions.name(spec, start, exact)

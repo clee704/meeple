@@ -58,6 +58,22 @@ class SeatTest(unittest.TestCase):
                 else:
                     self.assertRaisesRegex(ValueError, error, seat, version, NOW)
 
+    def test_rules_seats_go_by_their_base(self):
+        cases = [
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1", "old sampler"),
+            ({}, "fit-2k-c1-exact", "lacks"),
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1-exact", True),
+            ({}, "rs:iterations=30", False),
+            ({}, "", True),  # no base: this code's greedy fallback
+        ]
+        for attrs, base, expected in cases:
+            arg = "rules:take3" + "@" * bool(base) + base
+            with self.subTest(attrs=attrs, arg=arg), wheel(**attrs):
+                if isinstance(expected, str):
+                    self.assertRaisesRegex(ValueError, expected, seat, arg, NOW)
+                else:
+                    self.assertEqual(seat(arg, NOW), (arg, None, expected))
+
 
 class RunTest(unittest.TestCase):
     def test_one_worker_runs_in_process(self):
