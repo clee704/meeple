@@ -1,5 +1,5 @@
-//! Port of `meeple/games/kahuna/determinize.py`: sample a world from the
-//! posterior over those consistent with everything `viewer` observed.
+//! Sample a world from the posterior over those consistent with everything
+//! `viewer` observed.
 //!
 //! The generative model: every chance draw takes a uniformly random card
 //! from the pile, every opponent face-down discard a uniformly random card
@@ -18,9 +18,8 @@
 //!    forward once (`Flow::new`): it keeps every reachable state's prefix
 //!    weight, normalized after each weighted op, and the table before each
 //!    decision op. Callers compile once per search root. After each decision
-//!    op a table of more than `CAP` states is thinned (`thin`); see `CAP`.
-//!    The cap is large enough that sampling is exact on every history
-//!    measured.
+//!    op a table of more than `CAP` states is thinned (`thin`), so sampling
+//!    is exact only while every table fits; see `CAP`.
 //! 2. `Flow::sample` samples backward: a final state in proportion to its
 //!    weight, then op by op the predecessor in proportion to its forward
 //!    weight times the transition weight, which reads off each hidden
@@ -95,16 +94,14 @@ fn add(table: &mut Table, key: Key, weight: f64) {
     *table.entry(key).or_insert(0.0) += weight;
 }
 
-/// The most states a forward table keeps after a decision op. Sampling is
-/// exact while every table fits, which covers every history measured: the
-/// largest table seen, over 278 discard-heavy histories, held 884,238
-/// states and took 0.32 s and about 100 MiB to filter. A history whose
-/// largest table held 542,220 states took 0.09 s and about 25 MiB here
-/// (18.6 s and 535 MiB in Python). Beyond the cap the pass is a
-/// deterministic particle approximation, and `Flow::new` redoes it exactly
-/// when later evidence rules out every kept state. Python thins in
-/// `(hand, hidden)` tuple order while this sorts packed keys, so the two
-/// languages' thinned tables differ once the cap is reached.
+/// The most states a forward table keeps after a decision op, bounding the
+/// time and memory of a discard-heavy history. Sampling is exact while
+/// every table fits. Beyond the cap the pass is a deterministic particle
+/// approximation, and `Flow::new` redoes it exactly when later evidence
+/// rules out every kept state. In a release build, a history whose largest
+/// table holds 884,238 states filters exactly in about 0.09 s and 88 MiB
+/// peak RSS; one reaching 1,122,576 states thins once and takes about
+/// 0.22 s and 156 MiB (190 MiB exact).
 const CAP: usize = 1 << 20;
 
 /// Deterministic systematic resampling down to at most `cap` states: with
@@ -655,7 +652,7 @@ mod tests {
     const BARI: u8 = 1;
     const COCO: u8 = 2;
 
-    /// `test_determinize.py`'s small-deck flows. Mixed: six cards, two per
+    /// Small-deck flows checked against brute force. Mixed: six cards, two per
     /// island, with hidden draws on both sides of a reshuffle, hidden
     /// discards (one possibly of a pair, one returning into the new pile),
     /// open plays of one and two cards, a witnessed take and the viewer's
@@ -736,7 +733,7 @@ mod tests {
         }
     }
 
-    /// A replay whose exact tables reach 542,220 states, for viewer 1.
+    /// A replay whose exact tables reach 884,238 states, for viewer 1.
     const LARGE: [i64; 42] = [
         3, 4, 4, 6, 7, 8, 9, 10, 11, 135, 5, 139, 135, 5, 139, 143, 144, 144, 145, 145, 135, 7,
         139, 135, 8, 139, 135, 9, 139, 135, 10, 139, 135, 11, 139, 29, 41, 42, 36, 48, 135, 6,
@@ -751,14 +748,16 @@ mod tests {
             .unwrap()
     }
 
-    /// The exact final hand marginal of island index 6 here is 1/13. Python's
-    /// pass thinned to 4096 states gives it 0; this one's comes out empty
-    /// and is redone exactly. The cap keeps the first pass exact.
+    /// The exact final hand marginal of island index 6 here is 1/13. A pass
+    /// thinned to 4096 states comes out empty and is redone exactly. The cap
+    /// keeps the first pass exact: it matches the uncapped pass.
     #[test]
     fn the_cap_keeps_a_large_history_exact() {
         let (_, entries) = replay(&LARGE).unwrap();
         let flow = compile(&entries, 1);
-        assert!(largest_table(&flow) < CAP);
+        let exact = Flow::filter(flow.ops.clone(), [2; NUM_ISLANDS], None);
+        assert_eq!(flow.finals, exact.finals);
+        assert_eq!(flow.cumulative, exact.cumulative);
         let mut previous = 0.0;
         let mut marginal = 0.0;
         for (&key, &cumulative) in flow.finals.iter().zip(&flow.cumulative) {
