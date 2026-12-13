@@ -49,8 +49,11 @@ FLAGS = {"mo", "cheat", "mast_island"}
 # Commit e5d8a59 (14:55:22) changed the default leaf from heuristic to fit; the
 # run started at 14:55:01 already used fit (lab/NOTES.md, phase 3 table).
 FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
-# Commit 0af4e09 replaced the Rust determinizer with the exact sampler.
-EXACT_COMMIT = "0af4e09"
+# The first commit that both runs the fixed exact sampler (without the crash
+# when thinning rules out every world) and records it in `a_exact`/`b_exact`.
+# 0af4e09 landed the Rust exact sampler but had neither, so a run reproduced
+# there gets the old name.
+EXACT_COMMIT = "4138cbb"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
 LEAF_BIN = [
@@ -74,7 +77,7 @@ COMMITS = [
     "53901f5",
     "5921182",
     "a0e7e6d",
-    "0af4e09",
+    "4138cbb",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
