@@ -8,7 +8,7 @@ import io
 import unittest
 from unittest import mock
 
-from lab.versions import commit, main, name, spec
+from lab.versions import EXACT_SINCE, commit, main, name, spec
 
 NOW = "2026-12-12T10:00:00"
 
@@ -44,6 +44,11 @@ class NameTest(unittest.TestCase):
     def test_heuristic_default_before_fit(self):
         self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:50:00"), "heur-2k-c1")
         self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:55:01"), "fit-2k-c1")
+
+    def test_exact_sampler_since_cutoff(self):
+        s = spec("nn4-search-20k-c2-mast0.25-nst4")
+        self.assertEqual(name(s, "2026-12-12T15:08:08"), "nn4-search-20k-c2-mast0.25-nst4")
+        self.assertEqual(name(s, EXACT_SINCE), "nn4-search-20k-c2-mast0.25-nst4-exact")
 
     def test_leaf_bin_eras(self):
         s = "rs:iterations=20000,c=2.0,leaf=nn"
@@ -94,6 +99,8 @@ class SpecTest(unittest.TestCase):
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
+            self.assertEqual(spec(n + "-exact"), spec(n))
+            self.assertEqual(name(spec(n + "-exact"), EXACT_SINCE), n + "-exact")
 
     def test_bad_names(self):
         for n in ("nn9-20k-c2", "fit-2k", "fit-2k-c1-bogus3", "fit-x-c1"):
@@ -113,6 +120,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-island": "a0e7e6d",
             "heur-2k-c1-nst4": "a0e7e6d",
             "fit-2k-c1-mo-island-nst2": "a0e7e6d",
+            "nn4-search-20k-c2-island-exact": "0af4e09",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)

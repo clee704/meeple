@@ -42,8 +42,11 @@ Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
 `rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
 that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
 prints the spec, the first commit that runs it and the steps to run it from
-that commit. Rate every named version in `lab/results/` (Bradley-Terry,
-greedy fixed at 1000; see "Elo" under Results):
+that commit. Runs started from 0af4e09 on sample worlds exactly
+(`EXACT_SINCE`) and their names end in `-exact`, e.g.
+`nn2-search-20k-c2-exact`; a name without it means the old sampler. Rate
+every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
+see "Elo" under Results):
 
     uv run --no-project --python 3.14 --with numpy python -m lab.elo
 

@@ -34,14 +34,15 @@ from meeple.ai.base import Agent
 from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
 
+# This commit samples worlds exactly, so every `rs:` version runs as `-exact`.
 DEFAULT_AGENTS = [
-    "nn4-search-20k-c2-mast0.25-nst4",
-    "nn4-search-20k-c2",
-    "nn3-search-20k-c2",
-    "nn2-search-20k-c2",
-    "nn1-20k-c2",
-    "fit-20k-c2",
-    "fit-2k-c1",
+    "nn4-search-20k-c2-mast0.25-nst4-exact",
+    "nn4-search-20k-c2-exact",
+    "nn3-search-20k-c2-exact",
+    "nn2-search-20k-c2-exact",
+    "nn1-20k-c2-exact",
+    "fit-20k-c2-exact",
+    "fit-2k-c1-exact",
     "greedy",
 ]
 
