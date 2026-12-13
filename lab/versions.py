@@ -243,7 +243,8 @@ def main():
     export PATH=$HOME/.cargo/bin:$PATH
     uvx maturin build --release -o wheels -- -C link-arg=-Wl,-fixup_chains
     cd ../..
-    uv run --no-project --python 3.14 --with {MAC_WHEEL} \\
+    uv run --no-project --python 3.14 --reinstall-package kahuna-rs \\
+        --with {MAC_WHEEL} \\
         python -m lab.tournament '{s}' greedy --games 100
   The result line lands in the worktree's lab/results/; copy it back.
 """)

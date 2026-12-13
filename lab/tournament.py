@@ -149,7 +149,9 @@ def _root_stats(state, agent, t: int) -> dict:
 
 def play_game(job: tuple[str, str, int, int, bool]) -> dict:
     """One game; returns A's result, per-agent decision time and counts,
-    and with the log flag set, the replayable game record under "game"."""
+    and with the log flag set, the replayable game record under "game".
+    It does not check version names against the seat's sampler: take the
+    specs from `seat()`, as `run` does."""
     spec_a, spec_b, seed, index, log = job
     a_seat = index % 2
     agents = {a_seat: make_agent(spec_a), 1 - a_seat: make_agent(spec_b)}
