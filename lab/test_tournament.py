@@ -49,7 +49,7 @@ class SeatTest(unittest.TestCase):
             ({"EXACT_SAMPLER": True}, "fit-2k-c1-exact", None),
             ({"EXACT_SAMPLER": True}, "fit-2k-c1-cheat", None),
             ({"EXACT_SAMPLER": True}, "fit-2k-c1", "old sampler.*before " + EXACT_COMMIT),
-            ({"EXACT_SAMPLER": True}, "fit-2k-c1-cheat-exact", "not a canonical"),
+            ({"EXACT_SAMPLER": True}, "fit-2000-c1", "not a canonical"),
         ]
         for attrs, version, error in cases:
             with self.subTest(attrs=attrs, version=version), wheel(**attrs):

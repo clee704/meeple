@@ -51,8 +51,10 @@ FLAGS = {"mo", "cheat", "mast_island"}
 FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
 # The first commit that both runs the fixed exact sampler (without the crash
 # when thinning rules out every world) and records it in `a_exact`/`b_exact`.
-# 0af4e09 landed the Rust exact sampler but had neither, so a run reproduced
-# there gets the old name.
+# `rs:` seats run the exact sampler from 0af4e09 (Python seats from bcb51e3)
+# without recording it, and from 0af4e09 to 66c594d under the old name. A
+# name without `-exact` means the old sampler, which runs at commits before
+# those.
 EXACT_COMMIT = "4138cbb"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
@@ -178,6 +180,8 @@ def _parse(version: str) -> tuple[str, int, float, dict]:
         if tag is None or token == tag:
             raise ValueError(f"unknown option {token!r} in {version!r}")
         opts[tags[tag]] = _num(token[len(tag) :])
+    if opts.get("cheat") and version.endswith("-exact"):
+        raise ValueError(f"cheat never samples, so {version!r} takes no -exact")
     return leaf, int(m[1]) * (1000 if m[2] else 1), float(tokens[at][1:]), opts
 
 
@@ -217,7 +221,10 @@ def main():
         elif version.endswith("-exact"):
             runs = f"later commits also run it: a name with -exact runs from {EXACT_COMMIT} on"
         else:
-            runs = f"a sampling name without -exact runs only at commits before {EXACT_COMMIT}"
+            runs = (
+                "a sampling name without -exact means the old sampler, which rs seats run"
+                " at commits before 0af4e09 (Python seats before bcb51e3); this is one"
+            )
         print(f"""{version}
   spec:   {s}
   commit: {c} ({runs})

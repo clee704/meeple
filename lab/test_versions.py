@@ -101,14 +101,21 @@ class SpecTest(unittest.TestCase):
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
-            self.assertEqual(spec(n + "-exact"), spec(n))
             if "cheat" not in n:  # never samples, so never `-exact`
+                self.assertEqual(spec(n + "-exact"), spec(n))
                 self.assertEqual(name(spec(n + "-exact"), NOW, exact=True), n + "-exact")
 
     def test_bad_names(self):
         for n in ("nn9-20k-c2", "fit-2k", "fit-2k-c1-bogus3", "fit-x-c1"):
             with self.assertRaises(ValueError, msg=n):
                 spec(n)
+
+    def test_cheat_takes_no_exact(self):
+        version = "fit-2k-c1-cheat-exact"
+        with mock.patch("sys.argv", ["versions", version]):
+            for refuse in (spec, commit, lambda _: main()):
+                with self.subTest(refuse=refuse):
+                    self.assertRaisesRegex(ValueError, "never samples", refuse, version)
 
     def test_commit(self):
         cases = {
@@ -141,7 +148,7 @@ class MainTest(unittest.TestCase):
 
     def test_sampler_side(self):
         cases = {
-            "fit-2k-c1": f"runs only at commits before {EXACT_COMMIT}",
+            "fit-2k-c1": "means the old sampler, which rs seats run at commits before 0af4e09",
             "fit-2k-c1-exact": f"runs from {EXACT_COMMIT} on",
             "fit-2k-c1-cheat": "on either side of the sampler change",
         }
