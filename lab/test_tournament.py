@@ -76,6 +76,38 @@ class SeatTest(unittest.TestCase):
                     self.assertEqual(seat(arg, NOW), (arg, None, expected))
 
 
+def build(sampler, exact):
+    """A stand-in for `builds.sampler`: what a build's wheel reports."""
+    return mock.patch("lab.builds.sampler", return_value=(sampler, exact))
+
+
+class BuildSeatTest(unittest.TestCase):
+    def test_build_seats_follow_their_wheel(self):
+        # The loaded wheel reports no marker, which in-process seats reject, so these
+        # seats pass only on the reply of their build.
+        cases = [
+            ((None, False), "fit-2k-c1@dc12b4f", ("fit-2k-c1", False)),
+            ((SAMPLER, True), "fit-2k-c1-exact@dc12b4f", ("fit-2k-c1-exact", True)),
+            ((None, False), "rules:take3@fit-2k-c1@dc12b4f", (None, False)),
+            (
+                (None, False),
+                "fit-2k-c1-exact@dc12b4f",
+                "build dc12b4f lacks; use a build of fad95a6",
+            ),
+            ((SAMPLER, True), "fit-2k-c1@dc12b4f", "old sampler.*fit-2k-c1@C"),
+            ((None, True), "rs:iterations=2000@dc12b4f", "build dc12b4f.*cannot name"),
+            ((SAMPLER + 1, True), "rs:iterations=2000@dc12b4f", "build dc12b4f.*cannot name"),
+        ]
+        for reply, arg, expected in cases:
+            with self.subTest(reply=reply, arg=arg), wheel(), build(*reply):
+                if isinstance(expected, str):
+                    self.assertRaisesRegex(ValueError, expected, seat, arg, NOW)
+                else:
+                    spec, *rest = seat(arg, NOW)
+                    self.assertTrue(spec.endswith("@dc12b4f"), spec)
+                    self.assertEqual(tuple(rest), expected)
+
+
 class RunTest(unittest.TestCase):
     def test_one_worker_runs_in_process(self):
         out = run("greedy", "random", games=1, seed=0, workers=1, commit="abc1234")

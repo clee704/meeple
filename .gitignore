@@ -23,3 +23,6 @@ runs/
 
 # lab self-play game logs (reproducible from seeds; large)
 lab/selfplay/
+
+# lab builds of older commits (python3 -m lab.builds prepare C)
+lab/builds/

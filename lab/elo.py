@@ -3,7 +3,8 @@
     uv run --no-project --python 3.14 --with numpy python -m lab.elo [--specs]
 
 Names come from `lab.versions.name()` at each run's start time (`when - wall_sec`)
-and each seat's `a_exact`/`b_exact` flag;
+and each seat's `a_exact`/`b_exact` flag, for an `X@C` seat (`lab/builds.py`)
+the name of X;
 unnamed agents (time budgets, nets not in `NETS`, `ismcts:`, `rules:`, `llm:`)
 are skipped.
 
@@ -23,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lab.builds import split_build
 from lab.versions import name
 
 RESULTS = Path(__file__).parent / "results"
@@ -44,8 +46,8 @@ def load(paths) -> tuple[dict, dict]:
                 continue
             row = json.loads(line)
             start = start_time(row)
-            a = name(row["a"], start, row.get("a_exact", False))
-            b = name(row["b"], start, row.get("b_exact", False))
+            a = name(split_build(row["a"])[0], start, row.get("a_exact", False))
+            b = name(split_build(row["b"])[0], start, row.get("b_exact", False))
             if a is None or b is None or a == b:
                 continue
             specs[a].add(row["a"])

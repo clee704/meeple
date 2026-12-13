@@ -53,10 +53,11 @@ that commit. Seats that sample worlds exactly (from `EXACT_COMMIT` in
 loaded wheel's `SAMPLER`) have names ending in `-exact`, e.g.
 `nn2-search-20k-c2-exact`; a sampling name without it means the old
 sampler and runs only at commits before 0af4e09. `lab.tournament` runs
-`rs:` seats only on a wheel that reports this code's `SAMPLER` (wheels from
-0af4e09 up to 4138cbb sample exactly without reporting it) and rejects a
-name whose sampler the seat lacks, so two names play each other only when
-both are on the same side of the change (`cheat` names fit either). Rate
+in-process `rs:` seats only on a wheel that reports this code's `SAMPLER`
+(wheels from 0af4e09 up to 4138cbb sample exactly without reporting it) and
+rejects a name whose sampler the seat lacks, so two names play each other in
+one checkout only when both are on the same side of the change (`cheat`
+names fit either); builds of older commits (below) play across it. Rate
 every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
 see "Elo" under Results):
 
@@ -70,6 +71,24 @@ agents need the Linux wheel, synced because `wheels/` is gitignored):
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl \
       python -m lab.tournament A B --games 200 --workers 12 --seed N \
       --log lab/selfplay/NAME.jsonl
+
+To play a version from an older commit C against today's code (e.g. the old
+sampler against the exact one), build C once into the gitignored
+`lab/builds/C/` (its tree and its Mac and Linux wheels) and append `@C` to a
+name or spec. That side runs from C's sources and wheel in a subprocess and is
+named by the sampler of C's wheel: `-exact` if it reports this code's
+`SAMPLER`, the old sampler's name if it reports no marker. So
+`nn4-search-20k-c2-mast0.25-nst4@dc12b4f` is rated as
+`nn4-search-20k-c2-mast0.25-nst4`. `prepare` refuses commits that contain
+0af4e09 but not fad95a6, whose wheels sample exactly without reporting
+`SAMPLER`. A build stops at the first action C's engine rejects. On the
+server, add `--sync lab/builds`.
+
+    python3 -m lab.builds prepare dc12b4f
+    uv run --no-project --python 3.14 \
+      --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
+      python -m lab.tournament nn4-search-20k-c2-mast0.25-nst4@dc12b4f \
+      nn4-search-20k-c2-mast0.25-nst4 --games 4 --log lab/selfplay/x.jsonl
 
 `--log` appends one JSON line per game (every action including chance
 outcomes, plus root visits and mean value per legal action at each searched

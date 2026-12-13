@@ -234,9 +234,10 @@ def main():
         print(f"""{version}
   spec:   {s}
   commit: {c} ({runs})
-  pair:   two names play each other in one tournament only when both end in
-          -exact or neither does (cheat names fit either); play such a pair at
-          the newer one's commit
+  pair:   two names play each other in one checkout only when both end in
+          -exact or neither does (cheat names fit either), at the newer one's
+          commit; otherwise build this one (`python3 -m lab.builds prepare {c}`)
+          and pass '{version}@{c}' to a checkout that runs the other
   run:
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs

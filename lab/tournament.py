@@ -8,10 +8,11 @@ RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
 or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
-(or null) in `a_name`/`b_name`. `rs:` seats need a kahuna_rs wheel built
-from this checkout, so they sample exactly, and a sampling name without
-`-exact` is rejected: it runs at commits before 0af4e09
-(`python -m lab.versions NAME`).
+(or null) in `a_name`/`b_name`. In-process `rs:` seats need a kahuna_rs
+wheel built from this checkout, so they sample exactly, and a sampling name
+without `-exact` is rejected there: it runs at commits before 0af4e09
+(`python -m lab.versions NAME`). `X@C` runs agent X from the build of
+commit C (`lab/builds.py`), named by the sampler of that build's wheel.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 `--workers 1` plays in this process.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
@@ -35,6 +36,7 @@ import time
 
 from lab import (
     _env,  # noqa: F401
+    builds,
     versions,
 )
 from lab.llm import LLMAgent
@@ -62,7 +64,11 @@ def _coerce(value: str):
 
 
 def resolve(spec: str) -> str:
-    """The canonical spec of a version name (`lab.versions`); other specs unchanged."""
+    """The canonical spec of a version name (`lab.versions`), also before `@C`;
+    other specs unchanged."""
+    inner, build = builds.split_build(spec)
+    if build is not None:
+        return f"{resolve(inner)}@{build}"
     if ":" in spec or spec in BARE_KINDS:
         return spec
     return versions.spec(spec)
@@ -73,47 +79,73 @@ def exact_sampler(spec: str) -> bool:
     seat does, and raises ValueError unless the loaded kahuna_rs wheel
     reports this code's `SAMPLER`: wheel file names are reused across builds,
     and wheels from 0af4e09 up to 4138cbb sample exactly without reporting
-    it, so no other wheel can be named. A `rules:` seat with a base goes by
-    its base; other seats sample no hidden cards, so they count as exact."""
-    kind, _, args = spec.partition(":")
+    it, so no other wheel can be named. An `X@C` seat asks the wheel of C's
+    build, which `lab.builds.prepare` refuses to make for those commits: one
+    with this code's `SAMPLER` samples exactly, one with neither `SAMPLER`
+    nor `EXACT_SAMPLER` has the old sampler, and any other raises ValueError.
+    A `rules:` seat with a base goes by its base; other seats sample no
+    hidden cards, so they count as exact."""
+    inner, build = builds.split_build(spec)
+    kind, _, args = inner.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
     if base:
-        return exact_sampler(resolve(base))
+        base = resolve(base)
+        return exact_sampler(f"{base}@{build}" if build else base)
     if kind != "rs":
         return True
-    import kahuna_rs  # imported here because it needs the wheel
+    if build:
+        sampler, flag = builds.sampler(build)
+    else:
+        import kahuna_rs  # imported here because it needs the wheel
 
-    if getattr(kahuna_rs, "SAMPLER", None) != SAMPLER:
+        sampler = getattr(kahuna_rs, "SAMPLER", None)
+        flag = getattr(kahuna_rs, "EXACT_SAMPLER", False)
+    if sampler == SAMPLER:
+        return True
+    if not build:
         raise ValueError(
             "the loaded kahuna_rs wheel was built from other sampler code;"
             " rebuild it from this checkout (lab/kahuna_rs/README.md)"
         )
-    return True
+    if sampler is None and not flag:
+        return False
+    raise ValueError(f"the wheel of build {build} has a sampler this code cannot name")
 
 
 def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
     """The resolved spec, version name and exact-sampler flag of the seat for
     `arg` in a run started at `start` (ISO). Raises ValueError when `arg` is
     a version name this seat would not get, since its sampler differs; a
-    `rules:` seat's base is checked the same way."""
-    kind, _, args = arg.partition(":")
+    `rules:` seat's base is checked the same way. An `X@C` seat is named as
+    X."""
+    own, build = builds.split_build(arg)
+    kind, _, args = own.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
     if base:
-        seat(base, start)
+        seat(f"{base}@{build}" if build else base, start)
     spec = resolve(arg)
     exact = exact_sampler(spec)
-    got = versions.name(spec, start, exact)
-    if spec != arg and got != arg:
-        if got and got == f"{arg}-exact":
+    got = versions.name(builds.split_build(spec)[0], start, exact)
+    if resolve(own) != own and got != own:
+        if own.endswith("-exact") and not exact:
             raise ValueError(
-                f"{arg} names the old sampler; run it at the commit"
-                f" `python -m lab.versions {arg}` prints (this code runs it as {got})"
+                f"{own} needs the exact sampler, which build {build} lacks;"
+                f" use a build of {versions.EXACT_COMMIT} or later"
             )
-        raise ValueError(f"{arg} is not a canonical version name; this seat is {got}")
+        if got and got == f"{own}-exact":
+            raise ValueError(
+                f"{own} names the old sampler; run it at, or as {own}@C from a build of,"
+                f" the commit C that `python -m lab.versions {own}` prints"
+                f" (this seat runs it as {got})"
+            )
+        raise ValueError(f"{own} is not a canonical version name; this seat is {got}")
     return spec, got, exact
 
 
-def make_agent(spec: str) -> Agent:
+def make_agent(spec: str) -> Agent | builds.BuildAgent:
+    inner, build = builds.split_build(spec)
+    if build is not None:
+        return builds.BuildAgent(resolve(inner), build)
     name, _, args = resolve(spec).partition(":")
     if name == "random":
         return RandomAgent()
@@ -157,6 +189,9 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
     agents = {a_seat: make_agent(spec_a), 1 - a_seat: make_agent(spec_b)}
     chance_rng = random.Random(f"{seed}:{index}:chance")
     rngs = {p: random.Random(f"{seed}:{index}:p{p}") for p in (0, 1)}
+    for p, agent in agents.items():
+        if isinstance(agent, builds.BuildAgent):
+            agent.start(f"{seed}:{index}:p{p}")  # seeds its own copy of rngs[p]
     times = {0: 0.0, 1: 0.0}
     calls = {0: 0, 1: 0}
     actions: list[int] = []
@@ -171,11 +206,20 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
         else:
             agent = agents[p]
             t = time.perf_counter()
-            action = agent.select_action(s, rngs[p])
+            if isinstance(agent, builds.BuildAgent):
+                action = agent.move(s, actions)
+            else:
+                action = agent.select_action(s, rngs[p])
             times[p] += time.perf_counter() - t
             calls[p] += 1
-            if log and getattr(agent, "last_stats", None) is not None:
-                decisions.append(_root_stats(s, agent, len(actions)))
+            if isinstance(agent, builds.BuildAgent):
+                record = agent.last_record
+            elif getattr(agent, "last_stats", None) is not None:
+                record = _root_stats(s, agent, len(actions))
+            else:
+                record = None
+            if log and record is not None:
+                decisions.append(record)
             if log and getattr(agent, "last_value", None) is not None:
                 values.append([len(actions), round(agent.last_value, 4)])
         actions.append(action)
