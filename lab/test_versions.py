@@ -74,7 +74,11 @@ class NameTest(unittest.TestCase):
         # A build fills in omitted settings with its own defaults and files.
         self.assertEqual(name(spec("nn2-search-20k-c2") + "@dc12b4f", NOW), "nn2-search-20k-c2")
         self.assertEqual(name("greedy@dc12b4f", NOW), "greedy")
-        for raw in ("rs:iterations=20,leaf=nn@c53c9dc", "rs:iterations=1000@dc12b4f"):
+        for raw in (
+            "rs:iterations=20,leaf=nn@c53c9dc",
+            "rs:iterations=1000@dc12b4f",
+            "rs:iterations=8,c=0.00001,leaf=fit@dc12b4f",  # named c1e-05, which does not parse
+        ):
             self.assertIsNone(name(raw, NOW), raw)
 
 

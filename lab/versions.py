@@ -148,7 +148,11 @@ def name(agent: str, start: str, exact: bool = False) -> str | None:
     inner, build = split_build(agent)
     if build is not None:
         got = name(inner, start, exact)
-        return got if got is not None and spec(got) == inner else None
+        try:
+            canonical = None if got is None else spec(got)
+        except ValueError:  # c=0.00001 names as c1e-05, which does not parse back
+            canonical = None
+        return got if canonical == inner else None
     if agent in ("greedy", "random"):
         return agent
     kind, _, args = agent.partition(":")
