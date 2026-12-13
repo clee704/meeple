@@ -31,10 +31,8 @@ earlier draws when more of its copies were there.
    The pass depends only on (log, viewer), so it is cached for ISMCTS,
    which resamples many times from one root.
    After each decision op, a table of more than `CAP` states is thinned
-   (`_thin`), so sampling is exact while the tables fit and a deterministic
-   particle approximation beyond. Real games stay well under the cap (the
-   largest table measured is 3,410 states); histories with many blind
-   draws or hidden discards in one epoch would otherwise grow without bound.
+   (`_thin`); see `CAP`. Histories with many blind draws or hidden discards
+   in one epoch would otherwise grow without bound.
 3. `_sample` samples backward: a final state in proportion to its weight,
    then, op by op, the predecessor in proportion to its forward weight times
    the transition weight, which reads off each hidden identity.
@@ -88,7 +86,7 @@ def resample_from_infostate(state: KahunaState, viewer: int, rng: random.Random)
             entries.append(node)
             node = node.parent
         entries.reverse()
-        cached = (state.log, viewer, entries, _prepare(_compile(entries, viewer), 1.0))
+        cached = (state.log, viewer, entries, _filter(_compile(entries, viewer), 1.0, CAP))
         _cached = cached
     _, _, entries, prepared = cached
     draw_choices, discard_choices = _sample(prepared, rng)
@@ -186,26 +184,31 @@ def _shifted(counts: tuple[int, ...], island: int, delta: int) -> tuple[int, ...
     return counts[:island] + (counts[island] + delta,) + counts[island + 1 :]
 
 
-# The most states a forward table keeps after a decision op.
+# The most states a forward table keeps after a decision op. Sampling is
+# exact while the tables fit. Beyond that it is a deterministic particle
+# approximation, and `_filter` redoes the pass exactly when later evidence
+# rules out every kept state. This sorts `(hand, hidden)` tuples while the
+# Rust port sorts packed keys, so their thinned tables differ once the cap
+# is reached.
 CAP = 4096
 
 
-def _thin(table: dict[_State, float]) -> dict[_State, float]:
-    """Deterministic systematic resampling down to at most `CAP` states:
-    with step = total / CAP, the points (k + 1/2) * step, k < CAP, fall on
+def _thin(table: dict[_State, float], cap: int) -> dict[_State, float]:
+    """Deterministic systematic resampling down to at most `cap` states:
+    with step = total / cap, the points (k + 1/2) * step, k < cap, fall on
     the states' cumulative weights in key order, and each state hit keeps
     hits * step. The total stays the same and each kept weight is within one
     step of the original. A table within the cap is returned as is."""
-    if len(table) <= CAP:
+    if len(table) <= cap:
         return table
     total = sum(table.values())
-    step = total / CAP
+    step = total / cap
     kept: dict[_State, float] = {}
     cumulative, point = 0, 0
     for key in sorted(table):
         cumulative += table[key]
         first = point
-        while point < CAP and (2 * point + 1) * step / 2 < cumulative:
+        while point < cap and (2 * point + 1) * step / 2 < cumulative:
             point += 1
         if point > first:
             kept[key] = (point - first) * step
@@ -222,9 +225,21 @@ class _Prepared:
     final_cumulative: list[float]  # ...and their cumulative weights
 
 
-def _prepare(flow: _Flow, one) -> _Prepared:
-    """Forward filtering. `one` sets the weight type: 1.0 for sampling,
-    `Fraction(1)` for exact probabilities."""
+def _filter(flow: _Flow, one, cap: int) -> _Prepared:
+    """`_prepare` thinned to `cap`, redone exactly if thinning ruled out
+    every final state."""
+    prepared = _prepare(flow, one, cap)
+    if not prepared.final:
+        prepared = _prepare(flow, one, None)
+    if not prepared.final:
+        raise ValueError("no world is consistent with the log")
+    return prepared
+
+
+def _prepare(flow: _Flow, one, cap: int | None) -> _Prepared:
+    """Forward filtering, thinning to `cap` states unless it is None.
+    `one` sets the weight type: 1.0 for sampling, `Fraction(1)` for exact
+    probabilities."""
     unknown = [flow.deck[island] for island in ISLANDS]
     open_discards = [0] * _NUM_ISLANDS  # since the last reshuffle
     table: dict[_State, float] = {(_EMPTY, _EMPTY): one}
@@ -288,8 +303,8 @@ def _prepare(flow: _Flow, one) -> _Prepared:
         if kind in ("draw_seen", "draw_hidden", "discard_hidden"):
             total = sum(following.values())
             following = {key: weight / total for key, weight in following.items()}
-        if kind in ("draw_hidden", "discard_hidden"):
-            following = _thin(following)
+        if cap is not None and kind in ("draw_hidden", "discard_hidden"):
+            following = _thin(following, cap)
         table = following
     return _Prepared(
         flow.ops, unknown_before, before, table, list(table), list(accumulate(table.values()))
@@ -360,10 +375,10 @@ def _sample(prepared: _Prepared, rng: random.Random) -> tuple[list[str], dict[in
     return draw_choices, discard_choices
 
 
-def _posterior(flow: _Flow) -> dict[tuple[str, ...], Fraction]:
+def _posterior(flow: _Flow, cap: int = CAP) -> dict[tuple[str, ...], Fraction]:
     """The exact probability `_sample` gives each assignment of hidden
     identities (one island per decision op, in op order); for tests."""
-    prepared = _prepare(flow, Fraction(1))
+    prepared = _filter(flow, Fraction(1), cap)
     result: dict[tuple[str, ...], Fraction] = {}
 
     def walk(position: int, state: _State, probability: Fraction, suffix: tuple) -> None:

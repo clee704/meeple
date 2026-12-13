@@ -175,7 +175,7 @@ def test_true_hidden_state_keeps_positive_forward_weight(game_seed, viewer):
             action = rng.choice(state.legal_actions())
         states.append(state.apply_action(action))
     entries, opponent = _entries(states[-1]), 1 - viewer
-    prepared = determinize._prepare(determinize._compile(entries, viewer), 1.0)
+    prepared = determinize._prepare(determinize._compile(entries, viewer), 1.0, determinize.CAP)
 
     def truth(state: KahunaState) -> tuple:
         return _counts(state.hands[opponent]), _counts(state.hidden_discards[opponent])
@@ -207,7 +207,7 @@ def test_thinning_keeps_the_total_within_a_step_per_state():
     table = {key: Fraction(key % 7 + 1) for key in range(3 * determinize.CAP)}
     table[5] = Fraction(20_000)
     total = sum(table.values())
-    kept = determinize._thin(table)
+    kept = determinize._thin(table, determinize.CAP)
     assert len(kept) <= determinize.CAP
     assert sum(kept.values()) == total
     for key, weight in table.items():
@@ -228,10 +228,34 @@ def test_blind_draws_after_discarding_stay_within_the_cap():
         else:
             action = SKIP if SKIP in legal else legal[0]
         state = resolve_chance(state.apply_action(action), rng)
-    prepared = determinize._prepare(_flow_of(state, viewer=1), 1.0)
+    prepared = determinize._prepare(_flow_of(state, viewer=1), 1.0, determinize.CAP)
     assert max(map(len, [*prepared.before.values(), prepared.final])) <= determinize.CAP
     for seed in range(5):
         _assert_consistent(state.resample_from_infostate(1, random.Random(seed)), state, 1)
+
+
+def test_thinning_that_rules_out_every_world_is_redone_exactly():
+    # A cap of 1 thins the hand to the likelier BARI (3/4 against ALOA's
+    # 1/4), which three seen BARIs then rule out; only ALOA is consistent.
+    flow = determinize._Flow(
+        [("draw_hidden",)] + [("draw_seen", "BARI")] * 3, Counter({"ALOA": 1, "BARI": 3})
+    )
+    assert not determinize._prepare(flow, Fraction(1), 1).final
+    assert determinize._posterior(flow, cap=1) == {("ALOA",): 1}
+    # A log no world fits fails the exact pass too.
+    inconsistent = determinize._Flow([("draw_seen", "COCO")], Counter({"ALOA": 1}))
+    with pytest.raises(ValueError, match="no world is consistent"):
+        determinize._posterior(inconsistent, cap=1)
+
+
+def test_resampling_survives_thinning_that_rules_out_every_world(monkeypatch):
+    state, viewer = _play_random(0, 10), 1
+    monkeypatch.setattr(determinize, "CAP", 1)
+    monkeypatch.setattr(determinize, "_cached", None)
+    assert not determinize._prepare(_flow_of(state, viewer), 1.0, determinize.CAP).final
+    for seed in range(3):
+        sample = state.resample_from_infostate(viewer, random.Random(seed))
+        _assert_consistent(sample, state, viewer)
 
 
 # Six cards, two per island: hidden draws on both sides of a reshuffle,
@@ -260,7 +284,7 @@ def test_sampler_matches_the_exact_posterior_on_a_small_deck(flow):
 def test_samples_follow_the_exact_posterior():
     # `_posterior` checks the weights `_sample` reads; this checks that the
     # random picks follow them.
-    prepared, rng, count = determinize._prepare(_MIXED, 1.0), random.Random(0), 5000
+    prepared, rng, count = determinize._prepare(_MIXED, 1.0, None), random.Random(0), 5000
     frequencies: Counter = Counter()
     for _ in range(count):
         draws, discards = determinize._sample(prepared, rng)

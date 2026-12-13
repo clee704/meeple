@@ -18,9 +18,7 @@
 //!    forward once (`Flow::new`): it keeps every reachable state's prefix
 //!    weight, normalized after each weighted op, and the table before each
 //!    decision op. Callers compile once per search root. After each decision
-//!    op a table of more than `CAP` states is thinned (`thin`), so sampling
-//!    is exact while the tables fit and a deterministic particle
-//!    approximation beyond; real games stay well under the cap.
+//!    op a table of more than `CAP` states is thinned (`thin`); see `CAP`.
 //! 2. `Flow::sample` samples backward: a final state in proportion to its
 //!    weight, then op by op the predecessor in proportion to its forward
 //!    weight times the transition weight, which reads off each hidden
@@ -95,28 +93,33 @@ fn add(table: &mut Table, key: Key, weight: f64) {
     *table.entry(key).or_insert(0.0) += weight;
 }
 
-/// The most states a forward table keeps after a decision op.
+/// The most states a forward table keeps after a decision op. Sampling is
+/// exact while the tables fit. Beyond that it is a deterministic particle
+/// approximation, and `Flow::new` redoes the pass exactly when later
+/// evidence rules out every kept state. Python thins in `(hand, hidden)`
+/// tuple order while this sorts packed keys, so the two languages' thinned
+/// tables differ once the cap is reached.
 const CAP: usize = 4096;
 
-/// Deterministic systematic resampling down to at most `CAP` states: with
-/// step = total / CAP, the points (k + 1/2) * step, k < CAP, fall on the
+/// Deterministic systematic resampling down to at most `cap` states: with
+/// step = total / cap, the points (k + 1/2) * step, k < cap, fall on the
 /// states' cumulative weights in key order, and each state hit keeps
 /// hits * step. The total stays the same and each kept weight is within one
 /// step of the original. A table within the cap is returned as is.
-fn thin(table: Table) -> Table {
-    if table.len() <= CAP {
+fn thin(table: Table, cap: usize) -> Table {
+    if table.len() <= cap {
         return table;
     }
     let mut entries: Vec<(Key, f64)> = table.into_iter().collect();
     entries.sort_unstable_by_key(|&(key, _)| key);
     let total: f64 = entries.iter().map(|&(_, weight)| weight).sum();
-    let step = total / CAP as f64;
-    let mut kept = Table::with_capacity_and_hasher(CAP, Default::default());
+    let step = total / cap as f64;
+    let mut kept = Table::with_capacity_and_hasher(cap, Default::default());
     let (mut cumulative, mut point) = (0.0, 0);
     for (key, weight) in entries {
         cumulative += weight;
         let first = point;
-        while point < CAP && (point as f64 + 0.5) * step < cumulative {
+        while point < cap && (point as f64 + 0.5) * step < cumulative {
             point += 1;
         }
         if point > first {
@@ -209,7 +212,7 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
             });
         }
     }
-    Flow::new(ops, [2; NUM_ISLANDS])
+    Flow::new(ops, [2; NUM_ISLANDS], CAP)
 }
 
 /// The hidden draw identities in op order and the hidden discard identities
@@ -217,8 +220,20 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
 type Choices = (Vec<u8>, Vec<(usize, u8)>);
 
 impl Flow {
-    /// Forward filtering from the initial pile `deck`.
-    fn new(ops: Vec<Op>, deck: Counts) -> Flow {
+    /// Forward filtering from the initial pile `deck`, thinning to `cap`
+    /// states; redone exactly if thinning ruled out every final state.
+    fn new(ops: Vec<Op>, deck: Counts, cap: usize) -> Flow {
+        let flow = Flow::filter(ops.clone(), deck, Some(cap));
+        if flow.finals.is_empty() {
+            Flow::filter(ops, deck, None)
+        } else {
+            flow
+        }
+    }
+
+    /// Forward filtering from the initial pile `deck`, thinning to `cap`
+    /// states if given.
+    fn filter(ops: Vec<Op>, deck: Counts, cap: Option<usize>) -> Flow {
         let mut unknown = deck;
         let mut open_discards = [0; NUM_ISLANDS]; // since the last reshuffle
         let mut table = Table::default();
@@ -313,7 +328,9 @@ impl Flow {
             }
             if matches!(op, Op::DrawHidden | Op::DiscardHidden(_)) {
                 before.push(table);
-                next = thin(next);
+                if let Some(cap) = cap {
+                    next = thin(next, cap);
+                }
             }
             table = next;
         }
@@ -672,8 +689,25 @@ mod tests {
         for (ops, deck) in cases {
             let expected = brute_force(&ops, deck);
             assert!(expected.len() > 1);
-            assert_close(&posterior(&Flow::new(ops, deck)), &expected);
+            assert_close(&posterior(&Flow::new(ops, deck, CAP)), &expected);
         }
+    }
+
+    /// With a cap of 1 the opponent's hand thins to the likelier BARI (3/4
+    /// against ALOA's 1/4), which three seen BARIs then rule out; the exact
+    /// redo leaves ALOA.
+    #[test]
+    fn thinning_that_rules_out_every_world_is_redone_exactly() {
+        let ops = vec![
+            Op::DrawHidden,
+            Op::DrawSeen(BARI),
+            Op::DrawSeen(BARI),
+            Op::DrawSeen(BARI),
+        ];
+        let deck = deck(&[(0, 1), (1, 3)]);
+        assert!(Flow::filter(ops.clone(), deck, Some(1)).finals.is_empty());
+        let expected = Posterior::from([(vec![ALOA], 1.0)]);
+        assert_close(&posterior(&Flow::new(ops, deck, 1)), &expected);
     }
 
     /// Issue #32: with six distinct islands visible to seat 1 after the
@@ -706,7 +740,7 @@ mod tests {
         table.insert(5, 20_000.0);
         let total: f64 = table.values().sum();
         let step = total / CAP as f64;
-        let kept = thin(table.clone());
+        let kept = thin(table.clone(), CAP);
         assert!(kept.len() <= CAP);
         assert!((kept.values().sum::<f64>() - total).abs() < 1e-9 * total);
         for (key, weight) in &table {
