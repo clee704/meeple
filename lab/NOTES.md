@@ -621,18 +621,12 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree. Both samplers also draw the
-   opponent's hidden cards in proportion to the pile at that point, which
-   still holds the cards the viewer sees drawn later: in the opening deal,
-   with six distinct islands visible to the viewer, the opponent's first
-   card lands on a given one of them with probability 0.083 (20,000 samples
-   in each language) against the correct 1/18 = 0.056. This breaks the
-   `resample_from_infostate` contract in `meeple/framework/game.py`
-   (#32).
-   Weighting each candidate by its pile count minus the copies the viewer
-   sees drawn later in the same reshuffle period makes unconstrained draws
-   exact (about 40 lines across Python and Rust); test it against the
-   current best before the policy prior.
+   the opponent's view for the opponent's tree. Both samplers now draw the
+   opponent's hidden cards from the exact posterior given every card the
+   viewer has seen drawn, played or discarded, with each hidden draw and
+   face-down discard uniformly random (#32): forward filtering over the
+   opponent's possible hands, then backward sampling. Measure it against
+   the old sampler with old and new builds playing each other.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
@@ -677,6 +671,7 @@ data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
 gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the
 play page's default and ties `nn4-search-20k-c2-nst4` (Elo 2661) as the
-strongest agent. Next action: weight the samplers' hidden draws by unseen
-copies (step 3) and test it against the current best, then a policy prior
-trained on the logged root visits (step 6).
+strongest agent. Both samplers now draw hidden cards from the exact
+posterior, and runs from then on are named `-exact`. Next action: measure
+the exact sampler against `nn4-search-20k-c2-mast0.25-nst4` (step 3), then
+a policy prior trained on the logged root visits (step 6).
