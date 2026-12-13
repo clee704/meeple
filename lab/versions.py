@@ -9,7 +9,7 @@
 in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
 gets no name. Defaults are those of `RSAgent` when the run started. An
 `rs:` seat that samples exactly (from `EXACT_COMMIT` on, by its kahuna_rs
-wheel's `EXACT_SAMPLER`) gets `-exact` unless its spec skips sampling
+wheel's `SAMPLER`) gets `-exact` unless its spec skips sampling
 (`cheat`), so older names keep meaning the old sampler, and `lab.tournament`
 rejects a name whose sampler its seat lacks. Time budgets (`seconds=`),
 `rules:` and `llm:` specs get no name, nor do `ismcts:` specs, a retired

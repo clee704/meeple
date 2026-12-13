@@ -48,11 +48,12 @@ Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
 `rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
 that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
 prints the spec, the first commit that runs it and the steps to run it from
-that commit. Seats that sample worlds exactly (9122fde on; the result
-row's `a_exact`/`b_exact`, from the loaded wheel's `EXACT_SAMPLER`) have
-names ending in `-exact`, e.g. `nn2-search-20k-c2-exact`; a sampling name without it means
-the old sampler. `lab.tournament` rejects a name whose sampler the seat
-lacks, so two names play each other only when both are on the same side
+that commit. Seats that sample worlds exactly (from `EXACT_COMMIT` in
+`lab/versions.py` on; the result row's `a_exact`/`b_exact`, from the
+loaded wheel's `SAMPLER`) have names ending in `-exact`, e.g.
+`nn2-search-20k-c2-exact`; a sampling name without it means the old
+sampler. `lab.tournament` rejects a wheel built from other sampler code
+and a name whose sampler the seat lacks, so two names play each other only when both are on the same side
 of the change (`cheat` names fit either). Rate
 every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
 see "Elo" under Results):
@@ -92,8 +93,9 @@ including forced single-action calls).
 
 ## Design
 
-- SO-ISMCTS (`lab/ismcts.py`). Each iteration determinizes with
-  `state.resample_from_infostate(root_player, rng)` and walks one shared tree.
+- SO-ISMCTS, first in Python (`lab/ismcts.py`, since removed) and now in
+  the Rust port (`lab/kahuna_rs/src/search.rs`). Each iteration samples a
+  world with `lab/kahuna_rs/src/determinize.rs` and walks one shared tree.
   Edges are keyed by `_LogNode.observed(root_player)`: for player actions the
   key is computed without applying the action (same masking code); for chance
   it is read from the new log entry. Opponent face-down discards collapse to
@@ -112,7 +114,7 @@ including forced single-action calls).
   decision plies, stopping at the next scoring, then
   `tanh(evaluate(s, 0) / eval_scale)`.
 - Final move: most-visited root child; forced moves skip search.
-- Cost per iteration (midgame, M-series core): determinization ~1.4 ms,
+- Cost per iteration in Python (midgame, M-series core): determinization ~1.4 ms,
   full random rollout ~1.5 ms, 20-ply truncated ~0.5 ms.
 
 ## Results
@@ -198,7 +200,7 @@ Findings:
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
-Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
+`RSAgent` keeps the tuned defaults of `ISMCTSAgent` (`rollout="trunc"`,
 `rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=1.0`,
 `eval_scale=10`, and `leaf="fit"` since phase 3). Rows before the 600-game
 c result used c=0.7 by default.
@@ -651,7 +653,9 @@ play may have no simple rule.
      many of them have each (hand, hidden) pattern instead of listing every
      assignment. On the five-discard opening this shrinks the largest table
      from 884,238 to 6,536 states. It helps less once most islands have
-     been mentioned (not measured), so it still needs a cap.
+     been mentioned (not measured), so it still needs a cap. It would also
+     keep time budgets: the filter runs before a `seconds=` search checks
+     its deadline, so a discard-heavy history can overrun the budget.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games

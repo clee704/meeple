@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest import mock
 
-from lab.tournament import resolve, run, seat
+from lab.tournament import SAMPLER, resolve, run, seat
 from lab.versions import EXACT_COMMIT
 
 
@@ -19,6 +19,8 @@ class ResolveTest(unittest.TestCase):
 
 
 NOW = "2026-12-12T12:00:00"
+# The flags of a wheel built from this checkout.
+EXACT = {"EXACT_SAMPLER": True, "SAMPLER": SAMPLER}
 
 
 def wheel(**attrs):
@@ -28,22 +30,30 @@ def wheel(**attrs):
 
 class SeatTest(unittest.TestCase):
     def test_rs_seats_follow_the_loaded_wheel(self):
-        for attrs, exact in (({}, False), ({"EXACT_SAMPLER": True}, True)):
+        for attrs, exact in (({}, False), (EXACT, True)):
             with self.subTest(attrs=attrs), wheel(**attrs):
                 spec, name, flag = seat("rs:iterations=2000", NOW)
                 self.assertEqual((name, flag), ("fit-2k-c1" + "-exact" * exact, exact))
         with wheel():  # Python seats sample no hidden cards
             self.assertEqual(seat("rules:keep2", NOW), ("rules:keep2", None, True))
 
+    def test_other_samplers_are_rejected(self):
+        # An interim wheel (EXACT_SAMPLER alone, maybe a 4,096-state cap) or another revision.
+        for attrs in ({"EXACT_SAMPLER": True}, {"EXACT_SAMPLER": True, "SAMPLER": SAMPLER + 1}):
+            with self.subTest(attrs=attrs), wheel(**attrs):
+                self.assertRaisesRegex(
+                    ValueError, "other sampler code", seat, "rs:iterations=2000", NOW
+                )
+
     def test_names_must_match_the_sampler(self):
         cases = [
             ({}, "fit-2k-c1", None),
             ({}, "fit-2k-c1-cheat", None),
             ({}, "fit-2k-c1-exact", "lacks; build it at " + EXACT_COMMIT),
-            ({"EXACT_SAMPLER": True}, "fit-2k-c1-exact", None),
-            ({"EXACT_SAMPLER": True}, "fit-2k-c1-cheat", None),
-            ({"EXACT_SAMPLER": True}, "fit-2k-c1", "old sampler.*lab.versions fit-2k-c1"),
-            ({"EXACT_SAMPLER": True}, "fit-2000-c1", "not a canonical"),
+            (EXACT, "fit-2k-c1-exact", None),
+            (EXACT, "fit-2k-c1-cheat", None),
+            (EXACT, "fit-2k-c1", "old sampler.*lab.versions fit-2k-c1"),
+            (EXACT, "fit-2000-c1", "not a canonical"),
         ]
         for attrs, version, error in cases:
             with self.subTest(attrs=attrs, version=version), wheel(**attrs):
@@ -54,9 +64,9 @@ class SeatTest(unittest.TestCase):
 
     def test_rules_seats_go_by_their_base(self):
         cases = [
-            ({"EXACT_SAMPLER": True}, "rules:take3@fit-2k-c1", "old sampler"),
+            (EXACT, "rules:take3@fit-2k-c1", "old sampler"),
             ({}, "rules:take3@fit-2k-c1-exact", "lacks"),
-            ({"EXACT_SAMPLER": True}, "rules:take3@fit-2k-c1-exact", True),
+            (EXACT, "rules:take3@fit-2k-c1-exact", True),
             ({}, "rules:take3@rs:iterations=30", False),
             ({}, "rules:take3", True),  # no base: the greedy fallback
             ({}, "rules:take3@", True),  # an empty base, also greedy

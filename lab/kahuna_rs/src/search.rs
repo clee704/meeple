@@ -1,5 +1,5 @@
-//! Port of `lab/ismcts.py`'s single-tree SO-ISMCTS with MAST (`trees` and
-//! `parallel` are left out). Edge keys are `_LogNode.observed(me)` encoded
+//! Single-tree SO-ISMCTS with MAST, ported from the Python `lab/ismcts.py`
+//! (removed in 41d28b0) without its `trees` and `parallel`. Edge keys are `_LogNode.observed(me)` encoded
 //! as integers: player keys are `actor * 256 + action`, with an opponent's
 //! face-down discard masked to `actor * 256 + 255`; chance keys are
 //! `CHANCE_KEY + destination * 16 + island`, with the opponent's blind

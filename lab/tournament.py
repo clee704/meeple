@@ -47,6 +47,8 @@ from meeple.games.kahuna.heuristic import evaluate
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
 # Specs that select an agent with its defaults; anything else bare is a version name.
 BARE_KINDS = ("random", "greedy", "rs", "llm")
+# The kahuna_rs sampler revision (the wheel's `SAMPLER`) that `-exact` names mean.
+SAMPLER = 1
 
 
 def _coerce(value: str):
@@ -68,8 +70,9 @@ def resolve(spec: str) -> str:
 def exact_sampler(spec: str) -> bool:
     """Whether the seat for resolved `spec` samples worlds exactly. An `rs:`
     seat asks the loaded kahuna_rs wheel, whose file name is reused across
-    builds, so an old wheel (without the flag) counts as the old sampler.
-    A `rules:` seat with a base goes by its base; other seats sample no
+    builds: a wheel with this code's `SAMPLER` samples exactly, one with
+    neither `SAMPLER` nor `EXACT_SAMPLER` has the old sampler, and any other
+    raises ValueError. A `rules:` seat with a base goes by its base; other seats sample no
     hidden cards, so they count as exact."""
     kind, _, args = spec.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
@@ -79,7 +82,15 @@ def exact_sampler(spec: str) -> bool:
         return True
     import kahuna_rs  # imported here because it needs the wheel
 
-    return getattr(kahuna_rs, "EXACT_SAMPLER", False)
+    sampler = getattr(kahuna_rs, "SAMPLER", None)
+    if sampler == SAMPLER:
+        return True
+    if sampler is not None or getattr(kahuna_rs, "EXACT_SAMPLER", False):
+        raise ValueError(
+            "the loaded kahuna_rs wheel was built from other sampler code;"
+            " rebuild it from this checkout (lab/kahuna_rs/README.md)"
+        )
+    return False
 
 
 def seat(arg: str, start: str) -> tuple[str, str | None, bool]:

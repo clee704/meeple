@@ -750,12 +750,14 @@ mod tests {
 
     /// The exact final hand marginal of island index 6 here is 1/13. A pass
     /// thinned to 4096 states comes out empty and is redone exactly. The cap
-    /// keeps the first pass exact: it matches the uncapped pass.
+    /// keeps the first pass exact, so `Flow::new` needs no redo: the capped
+    /// pass matches the uncapped one.
     #[test]
     fn the_cap_keeps_a_large_history_exact() {
         let (_, entries) = replay(&LARGE).unwrap();
-        let flow = compile(&entries, 1);
-        let exact = Flow::filter(flow.ops.clone(), [2; NUM_ISLANDS], None);
+        let ops = compile(&entries, 1).ops;
+        let flow = Flow::filter(ops.clone(), [2; NUM_ISLANDS], Some(CAP));
+        let exact = Flow::filter(ops, [2; NUM_ISLANDS], None);
         assert_eq!(flow.finals, exact.finals);
         assert_eq!(flow.cumulative, exact.cumulative);
         let mut previous = 0.0;
