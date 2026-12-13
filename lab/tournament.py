@@ -8,7 +8,9 @@ from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`, or
 `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
-(or null) in `a_name`/`b_name`.
+(or null) in `a_name`/`b_name`. A name its seat would not get is rejected:
+`-exact` needs a kahuna_rs wheel with the exact sampler, and a sampling name
+without it a checkout from before `versions.EXACT_COMMIT`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 `--workers 1` plays in this process, as an `ismcts` agent with `trees` > 1
 and `parallel` needs for its own pool.
@@ -45,8 +47,9 @@ from meeple.games.kahuna.engine import KahunaGame
 from meeple.games.kahuna.heuristic import evaluate
 
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-# This code's determinizers sample the exact posterior; old builds lack the
-# constant, so their result rows carry no `a_exact`/`b_exact`.
+# This code's Python determinizer samples the exact posterior; old builds lack
+# the constant, so their result rows carry no `a_exact`/`b_exact`. `rs:`
+# seats go by their wheel's own flag instead (`exact_sampler`).
 EXACT_SAMPLER = True
 # Specs that select an agent with its defaults; anything else bare is a version name.
 BARE_KINDS = ("random", "greedy", "ismcts", "rs", "llm")
@@ -66,6 +69,39 @@ def resolve(spec: str) -> str:
     if ":" in spec or spec in BARE_KINDS:
         return spec
     return versions.spec(spec)
+
+
+def exact_sampler(spec: str) -> bool:
+    """Whether the seat for resolved `spec` samples worlds exactly. An `rs:`
+    seat asks the loaded kahuna_rs wheel, whose file name is reused across
+    builds, so an old wheel (without the flag) counts as the old sampler."""
+    if spec.partition(":")[0] != "rs":
+        return EXACT_SAMPLER
+    import kahuna_rs  # imported here because it needs the wheel
+
+    return getattr(kahuna_rs, "EXACT_SAMPLER", False)
+
+
+def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
+    """The resolved spec, version name and exact-sampler flag of the seat for
+    `arg` in a run started at `start` (ISO). Raises ValueError when `arg` is
+    a version name this seat would not get, since its sampler differs."""
+    spec = resolve(arg)
+    exact = exact_sampler(spec)
+    got = versions.name(spec, start, exact)
+    if spec != arg and got != arg:
+        if arg.endswith("-exact") and not exact:
+            raise ValueError(
+                f"{arg} needs the exact sampler, which the loaded kahuna_rs wheel lacks;"
+                f" build it at {versions.EXACT_COMMIT} or later"
+            )
+        if got and got == f"{arg}-exact":
+            raise ValueError(
+                f"{arg} names the old sampler; run it from a checkout of a commit"
+                f" before {versions.EXACT_COMMIT} (this code runs it as {got})"
+            )
+        raise ValueError(f"{arg} is not a canonical version name; this seat is {got}")
+    return spec, got, exact
 
 
 def make_agent(spec: str) -> Agent:
@@ -216,12 +252,14 @@ def run(
 ) -> dict:
     if workers < 1:
         raise ValueError(f"--workers must be at least 1, not {workers}")
-    spec_a, spec_b = resolve(spec_a), resolve(spec_b)
+    start = time.time()
+    begun = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start))
+    spec_a, name_a, exact_a = seat(spec_a, begun)
+    spec_b, name_b, exact_b = seat(spec_b, begun)
     # Pool workers are daemonic and cannot start the agent's own pool.
     if workers > 1 and (_own_pool(spec_a) or _own_pool(spec_b)):
         raise ValueError("an agent with trees>1,parallel=1 needs --workers 1")
     jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
-    start = time.time()
     rows = []
     log = None
     if log_path:
@@ -250,14 +288,13 @@ def run(
     lo, hi = wilson(wins + 0.5 * draws, games)
     a_calls = sum(r["a_calls"] for r in rows) or 1
     b_calls = sum(r["b_calls"] for r in rows) or 1
-    begun = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start))
     return {
         "a": spec_a,
         "b": spec_b,
-        "a_name": versions.name(spec_a, begun, EXACT_SAMPLER),
-        "b_name": versions.name(spec_b, begun, EXACT_SAMPLER),
-        "a_exact": EXACT_SAMPLER,
-        "b_exact": EXACT_SAMPLER,
+        "a_name": name_a,
+        "b_name": name_b,
+        "a_exact": exact_a,
+        "b_exact": exact_b,
         "games": games,
         "seed": seed,
         "wins": wins,

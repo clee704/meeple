@@ -3,10 +3,14 @@
 python3 -m unittest lab.test_tournament
 """
 
+import sys
+import types
 import unittest
+from unittest import mock
 
 from lab.ismcts import ISMCTSAgent
-from lab.tournament import make_agent, resolve, run
+from lab.tournament import make_agent, resolve, run, seat
+from lab.versions import EXACT_COMMIT
 
 PARALLEL = "ismcts:iterations=20,trees=2,parallel=1"
 
@@ -16,6 +20,43 @@ class ResolveTest(unittest.TestCase):
         for kind in ("ismcts", "rs", "llm"):
             self.assertEqual(resolve(kind), kind)
         self.assertIsInstance(make_agent("ismcts"), ISMCTSAgent)
+
+
+NOW = "2026-12-12T12:00:00"
+
+
+def wheel(**attrs):
+    """A stand-in kahuna_rs module with `attrs`, for `seat`'s lazy import."""
+    return mock.patch.dict(sys.modules, {"kahuna_rs": types.SimpleNamespace(**attrs)})
+
+
+class SeatTest(unittest.TestCase):
+    def test_rs_seats_follow_the_loaded_wheel(self):
+        for attrs, exact in (({}, False), ({"EXACT_SAMPLER": True}, True)):
+            with self.subTest(attrs=attrs), wheel(**attrs):
+                spec, name, flag = seat("rs:iterations=2000", NOW)
+                self.assertEqual((name, flag), ("fit-2k-c1" + "-exact" * exact, exact))
+        with wheel():  # Python seats go by this code
+            self.assertEqual(
+                seat("ismcts:iterations=20", NOW), ("ismcts:iterations=20", None, True)
+            )
+
+    def test_names_must_match_the_sampler(self):
+        cases = [
+            ({}, "fit-2k-c1", None),
+            ({}, "fit-2k-c1-cheat", None),
+            ({}, "fit-2k-c1-exact", "lacks; build it at " + EXACT_COMMIT),
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1-exact", None),
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1-cheat", None),
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1", "old sampler.*before " + EXACT_COMMIT),
+            ({"EXACT_SAMPLER": True}, "fit-2k-c1-cheat-exact", "not a canonical"),
+        ]
+        for attrs, version, error in cases:
+            with self.subTest(attrs=attrs, version=version), wheel(**attrs):
+                if error is None:
+                    self.assertEqual(seat(version, NOW)[1], version)
+                else:
+                    self.assertRaisesRegex(ValueError, error, seat, version, NOW)
 
 
 class RunTest(unittest.TestCase):

@@ -27,14 +27,15 @@ import uvicorn
 
 from lab import (
     _env,  # noqa: F401
-    versions,
+    tournament,
 )
-from lab.tournament import EXACT_SAMPLER, make_agent, resolve
+from lab.tournament import make_agent
 from meeple.ai.base import Agent
 from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
 
-# This commit samples worlds exactly, so every `rs:` version runs as `-exact`.
+# The `rs:` versions run as `-exact`, so they need a kahuna_rs wheel with the
+# exact sampler (`lab.tournament.seat` rejects them otherwise).
 DEFAULT_AGENTS = [
     "nn4-search-20k-c2-mast0.25-nst4-exact",
     "nn4-search-20k-c2-exact",
@@ -116,8 +117,8 @@ def main() -> None:
     ratings = elo.fit(elo.load(sorted(elo.RESULTS.glob("*.jsonl")))[0])
     specs = {}
     for agent in args.agent or DEFAULT_AGENTS:
-        make_agent(agent)  # fail on a bad name or spec before serving
-        name = versions.name(resolve(agent), started, EXACT_SAMPLER) or agent
+        name = tournament.seat(agent, started)[1] or agent  # fail on a bad name or spec
+        make_agent(agent)  # before serving
         if name in ratings:
             name = f"{name} (Elo {ratings[name][0]:.0f})"
         specs[name] = agent

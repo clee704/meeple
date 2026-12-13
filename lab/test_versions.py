@@ -8,7 +8,7 @@ import io
 import unittest
 from unittest import mock
 
-from lab.versions import commit, main, name, spec
+from lab.versions import EXACT_COMMIT, commit, main, name, spec
 
 NOW = "2026-12-12T10:00:00"
 
@@ -138,6 +138,22 @@ class MainTest(unittest.TestCase):
         ):
             main()
         self.assertIn("lab.tournament random greedy", out.getvalue())
+
+    def test_sampler_side(self):
+        cases = {
+            "fit-2k-c1": f"runs only at commits before {EXACT_COMMIT}",
+            "fit-2k-c1-exact": f"runs from {EXACT_COMMIT} on",
+            "fit-2k-c1-cheat": "on either side of the sampler change",
+        }
+        for version, text in cases.items():
+            out = io.StringIO()
+            with (
+                self.subTest(version=version),
+                mock.patch("sys.argv", ["versions", version]),
+                contextlib.redirect_stdout(out),
+            ):
+                main()
+                self.assertIn(text, out.getvalue())
 
 
 if __name__ == "__main__":

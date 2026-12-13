@@ -42,10 +42,13 @@ Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
 `rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
 that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
 prints the spec, the first commit that runs it and the steps to run it from
-that commit. Runs whose code samples worlds exactly (0af4e09 on; the
-result row's `a_exact`/`b_exact`, from `lab/tournament.py`'s
-`EXACT_SAMPLER`) have names ending in `-exact`, e.g.
-`nn2-search-20k-c2-exact`; a name without it means the old sampler. Rate
+that commit. Seats that sample worlds exactly (0af4e09 on; the result
+row's `a_exact`/`b_exact`, for `rs:` seats from the loaded wheel's
+`EXACT_SAMPLER`, else from `lab/tournament.py`'s) have names ending in
+`-exact`, e.g. `nn2-search-20k-c2-exact`; a sampling name without it means
+the old sampler. `lab.tournament` rejects a name whose sampler the seat
+lacks, so two names play each other only when both are on the same side
+of the change (`cheat` names fit either). Rate
 every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
 see "Elo" under Results):
 
@@ -626,7 +629,11 @@ play may have no simple rule.
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
-   opponent's possible hands, then backward sampling. Measure it against
+   opponent's possible hands, then backward sampling. It is exact while
+   the forward tables fit 4,096 states and a particle approximation
+   beyond, redone exactly when later evidence rules out every kept state
+   (long runs of face-down discards and blind draws reach 264k states;
+   random games stay under the cap). Measure it against
    the old sampler with old and new builds playing each other.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.

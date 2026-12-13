@@ -349,5 +349,8 @@ fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_game, m)?)?;
     m.add_function(wrap_pyfunction!(nn_logit, m)?)?;
     m.add("NUM_INPUTS", NUM_INPUTS)?;
+    // Whether `resample` draws from the exact posterior; `lab.tournament`
+    // labels this wheel's seats by it, since old wheels lack it.
+    m.add("EXACT_SAMPLER", true)?;
     Ok(())
 }

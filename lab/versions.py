@@ -8,9 +8,11 @@
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
 in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
 gets no name. Defaults are those of `RSAgent` when the run started. A seat
-whose code declares the exact sampler (`lab.tournament.EXACT_SAMPLER`, from
-`EXACT_COMMIT` on) gets `-exact` unless its spec skips sampling (`cheat`), so
-older names keep meaning the old sampler. Time budgets (`seconds=`),
+that samples exactly (from `EXACT_COMMIT` on; an `rs:` seat by its kahuna_rs
+wheel's `EXACT_SAMPLER`, others by `lab.tournament.EXACT_SAMPLER`) gets
+`-exact` unless its spec skips sampling (`cheat`), so older names keep
+meaning the old sampler, and `lab.tournament` rejects a name whose sampler
+its seat lacks. Time budgets (`seconds=`),
 `ismcts:`, `rules:` and `llm:` specs get no name. `spec(name)` is the
 inverse, with every setting explicit, and `commit(name)` the first commit
 that runs it.
@@ -207,10 +209,18 @@ def main():
             print(f"{version}\n  run:    python3 -m lab.tournament {version} greedy --games 100\n")
             continue
         s, c = spec(version), commit(version)
+        if _parse(version)[3].get("cheat"):
+            runs = "later commits also run it, on either side of the sampler change"
+        elif version.endswith("-exact"):
+            runs = f"later commits also run it: a name with -exact runs from {EXACT_COMMIT} on"
+        else:
+            runs = f"a sampling name without -exact runs only at commits before {EXACT_COMMIT}"
         print(f"""{version}
   spec:   {s}
-  commit: {c} (later commits also run it; a name with -exact runs from {EXACT_COMMIT}
-          on, one without only at commits before it; play two versions at the newer one's)
+  commit: {c} ({runs})
+  pair:   two names play each other in one tournament only when both are on the
+          same side of the sampler change at {EXACT_COMMIT} (cheat names fit either);
+          play such a pair at the newer one's commit
   run:
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs
