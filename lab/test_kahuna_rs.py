@@ -26,7 +26,8 @@ if HAVE_RS:
 
     from lab import check_kahuna_rs as check
     from lab.rs_agent import NN_WEIGHTS, RSAgent, history, load_nn
-    from lab.tournament import make_agent
+    from lab.tactics import Report
+    from lab.tournament import make_agent, play_game
 
 
 def _random_game(seed: int) -> list[int]:
@@ -38,6 +39,23 @@ def _random_game(seed: int) -> list[int]:
             s = s.apply_action(rng.choices(o, p)[0])
         else:
             s = s.apply_action(rng.choice(s.legal_actions()))
+    return history(s)
+
+
+def _random_prefix(seed: int, decisions: int) -> list[int]:
+    """The history after `decisions` random player moves of a seeded game."""
+    rng = random.Random(seed)
+    s = KahunaGame().new_initial_state()
+    n = 0
+    while not s.is_terminal():
+        if s.current_player() < 0:
+            o, p = zip(*s.chance_outcomes(), strict=True)
+            s = s.apply_action(rng.choices(o, p)[0])
+        elif n >= decisions:
+            break
+        else:
+            s = s.apply_action(rng.choice(s.legal_actions()))
+            n += 1
     return history(s)
 
 
@@ -76,7 +94,7 @@ class KahunaRsTest(unittest.TestCase):
                 a = agent.select_action(s, random.Random(i))
                 self.assertIn(a, s.legal_actions())
                 self.assertEqual(agent.last_iterations, 200)
-                visits = sum(ch.visits for ch in agent.last_root.children.values())
+                visits = sum(v for v, _ in agent.last_stats.values())
                 self.assertEqual(visits, 200, spec)
 
     def test_margin_weight_omits_win_rate(self):
@@ -113,10 +131,52 @@ class KahunaRsTest(unittest.TestCase):
                 kahuna_rs.nn_logit(prefixes[k], sizes, weights), a[0], delta=1e-4
             )
 
+    def test_forced_move_leaves_no_stats(self):
+        # Seed 1 after 113 random decisions is a known forced move.
+        s = check.state_after(_random_prefix(1, 113))
+        legal = s.legal_actions()
+        self.assertEqual(len(legal), 1)
+        agent = RSAgent(iterations=10)
+        agent.last_stats = {0: (1, 0.0)}
+        self.assertEqual(agent.select_action(s, random.Random(0)), legal[0])
+        self.assertIsNone(agent.last_stats)
+
+    def test_game_log_replays(self):
+        game = play_game(("rs:iterations=30", "greedy", 3, 1, True))["game"]
+        self.assertTrue(game["decisions"])
+        by_t = {d["t"]: d for d in game["decisions"]}
+        s = KahunaGame().new_initial_state()
+        for t, a in enumerate(game["actions"]):
+            d = by_t.get(t)
+            if d is not None:
+                self.assertEqual(s.current_player(), d["p"])
+                self.assertEqual(s.current_player(), game["a_seat"])
+                visits = {act: v for act, v, _ in d["stats"]}
+                self.assertEqual(visits[a], max(visits.values()))
+            s = s.apply_action(a)
+        self.assertTrue(s.is_terminal())
+        self.assertEqual(list(s.scores), game["scores"])
+        self.assertEqual(s.winner(), game["winner"])
+
+    def test_tactics_report(self):
+        report = Report()
+        for i in range(2):
+            report.add_game(play_game(("rs:iterations=30", "greedy", 5, i, True))["game"], 2)
+        text = report.markdown(positions=3)
+        self.assertIn("- Games: 2;", text)
+        self.assertIn("## Turn shape by round", text)
+
+    def test_rules_pick_by_base_visits(self):
+        row = play_game(("rules:take3@rs:iterations=30", "greedy", 11, 0, False))
+        self.assertIn(row["result"], {"win", "loss", "draw"})
+        agent = make_agent("rules:take3@rs:iterations=30")
+        s = check.state_after(_random_prefix(2, 40))
+        agent._base.last_stats = {3: (5, 0.0), 7: (9, 0.0), 8: (20, 0.0)}
+        self.assertEqual(agent._preferred(s, [3, 7]), 7)
+
     @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
     def test_logged_values_align_with_positions(self):
         from lab import nn_data
-        from lab.tournament import play_game
 
         game = play_game(("rs:iterations=100", "greedy", 3, 0, True))["game"]
         values = game["values"]

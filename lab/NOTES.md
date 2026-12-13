@@ -7,18 +7,24 @@ lab, it speeds up Kahuna state copies and bridge counting
 AI opponents in the lobby (`meeple/web/`, `frontend/`). Lab code uses the
 standard library plus the Rust extension (`rs:` agents), numpy (leaf fits, Elo, net
 data), torch (net training) and the web app's dependencies (`lab.play`).
+The Python ISMCTS (`lab/ismcts.py`) and the Python hidden-card sampler
+(`meeple/games/kahuna/determinize.py`) were removed in favor of the Rust
+port, so older tables that list `ismcts` describe that removed agent.
 
 ## Running
 
 All commands from the repo root, with any Python 3.11+ (developed on
 `/opt/homebrew/bin/python3` 3.14, no torch). `lab/_env.py` puts the repo root
-on `sys.path` and stubs `torch` if it is missing.
+on `sys.path` and stubs `torch` if it is missing. `rs:` specs need the
+kahuna_rs wheel (`lab/kahuna_rs/README.md`): run them with
+`uv run --no-project --python 3.14 --with <wheel> python` in place of
+`python3`. Tests that need the wheel skip without it.
 
-    python3 -m unittest lab.test_ismcts                 # tests (~10 s)
+    python3 -m unittest discover -s lab -t .            # tests
     python3 -m lab.tournament greedy random --games 100
-    python3 -m lab.tournament ismcts:iterations=100000,seconds=0.25 greedy --games 40
-    python3 -m lab.tournament ismcts:iterations=1000 ismcts:iterations=200 --workers 10
-    python3 -m lab.tournament ismcts ismcts --games 10 --log lab/selfplay/x.jsonl
+    python3 -m lab.tournament rs:iterations=100000,seconds=0.25 greedy --games 40
+    python3 -m lab.tournament rs:iterations=1000 rs:iterations=200 --workers 10
+    python3 -m lab.tournament rs rs --games 10 --log lab/selfplay/x.jsonl
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
@@ -42,10 +48,9 @@ Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
 `rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
 that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
 prints the spec, the first commit that runs it and the steps to run it from
-that commit. Seats that sample worlds exactly (4138cbb on; the result
-row's `a_exact`/`b_exact`, for `rs:` seats from the loaded wheel's
-`EXACT_SAMPLER`, else from `lab/tournament.py`'s) have names ending in
-`-exact`, e.g. `nn2-search-20k-c2-exact`; a sampling name without it means
+that commit. Seats that sample worlds exactly (9122fde on; the result
+row's `a_exact`/`b_exact`, from the loaded wheel's `EXACT_SAMPLER`) have
+names ending in `-exact`, e.g. `nn2-search-20k-c2-exact`; a sampling name without it means
 the old sampler. `lab.tournament` rejects a name whose sampler the seat
 lacks, so two names play each other only when both are on the same side
 of the change (`cheat` names fit either). Rate
@@ -75,10 +80,10 @@ also replay only at an older commit. `lab.tactics` replays the logs and writes t
 report used for `lab/TACTICS.md`.
 
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
-`ismcts:key=value,...` with any `ISMCTSAgent` constructor argument
-(`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`, `rollout_plies`,
-`eval_scale`, `margin_weight`, `resample_every`, `mast_eps`, `leaf`), or
-`rs:key=value,...` for the Rust search (`lab/kahuna_rs/README.md`). Spec strings
+`rs:key=value,...` for the Rust search with any `RSAgent` constructor
+argument (`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`,
+`rollout_plies`, `eval_scale`, `margin_weight`, `resample_every`, `mast_eps`,
+`leaf`, `mo`, `cheat`, `mast_island`, `nst`, `nn`; `lab/rs_agent.py`). Spec strings
 mean the defaults at the time of the run, so older result lines that omit a
 parameter used older defaults. Each run appends a JSON line to
 `lab/results/<date>.jsonl` (`score` = (wins + draws/2)/games; `ci95` is a
@@ -625,23 +630,28 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree. Both samplers now draw the
+   the opponent's view for the opponent's tree. The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
    opponent's possible hands, then backward sampling. It is exact while
    every forward table fits the cap of 2^20 (1,048,576) states and a
    particle approximation beyond, redone exactly when later evidence
-   rules out every kept state. Every history measured stays exact: the
-   largest table over 278 discard-heavy histories held 884,238 states
-   (0.32 s and about 100 MiB in Rust), and a replay with 542,220 took
-   0.09 s and about 25 MiB in Rust, 18.6 s and 535 MiB in Python. The
-   old cap of 4,096 states biased legal play: on that replay the
-   opponent's expected final count of one island is 1/13, but Python's
-   thinned pass made it 0. Measuring the exact sampler against the old one
+   rules out every kept state. An opening with five face-down discards
+   before the first reshuffle reaches 884,238 states and filters exactly
+   (0.09 s, 88 MiB, release build); one with six reaches 1,122,576, thins
+   once, and gives the opponent's last blind draw a 12.6% chance of being
+   ALOA against the exact 2/13 (15.4%). The old cap of 4,096 states was
+   exceeded in 1 of 800 self-play positions measured. Measuring the exact sampler against the old one
    needs old and new builds in one match, which the cross-build seats of
    the next PR provide; plain `lab.tournament` rejects that pair in
    either build.
+   - Next for the sampler, in its own PR: a lumped filter. Islands that no
+     op has mentioned yet are interchangeable, so the filter can count how
+     many of them have each (hand, hidden) pattern instead of listing every
+     assignment. On the five-discard opening this shrinks the largest table
+     from 884,238 to 6,536 states. It helps less once most islands have
+     been mentioned (not measured), so it still needs a cap.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games

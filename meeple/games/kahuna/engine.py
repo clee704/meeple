@@ -126,7 +126,7 @@ class _LogNode:
     action: Action  # the player action, or the drawn island's index for chance
     # Chance only: the pending zone the card went to, prefixed "reshuffle:"
     # when the deal restocks the face-up row after a scoring — so log
-    # consumers (the ISMCTS determinizer, memory models) can read reshuffle
+    # readers (`observed`, hence the information-state key) see reshuffle
     # boundaries directly instead of re-deriving depletion logic from zone
     # counts folded over the whole log.
     destination: str | None
@@ -391,10 +391,10 @@ class KahunaState(State):
         return f"p{player}|" + ";".join(entries)
 
     def resample_from_infostate(self, player: int, rng: random.Random) -> "KahunaState":
-        # Deferred import: determinize.py needs this module's classes.
-        from meeple.games.kahuna.determinize import resample_from_infostate
-
-        return resample_from_infostate(self, player, rng)
+        raise NotImplementedError(
+            "the Python Kahuna engine has no determinizer; the Rust port in"
+            " lab/kahuna_rs samples worlds (kahuna_rs.resample)"
+        )
 
     def information_state_tensor(self, player: int) -> torch.Tensor:
         values: list[float] = []

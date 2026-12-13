@@ -1,15 +1,14 @@
 """Differential checks of the Rust port in `lab/kahuna_rs/` against the
-Python engine, determinizer and search. Needs the kahuna_rs wheel:
+Python engine. Needs the kahuna_rs wheel:
 
     uv run --no-project --python 3.14 --with lab/kahuna_rs/wheels/<wheel> \
-        python -m lab.check_kahuna_rs {engine,determinize,bench}
+        python -m lab.check_kahuna_rs {engine,determinize}
 
 `engine` replays every game in lab/selfplay/p2-*.jsonl and scale-*.jsonl in
 both engines and compares the full state after every action; it fails on any
 mismatch or when there are no games. `determinize`
 checks that worlds sampled in Rust replay in Python with the viewer's
-observations unchanged, and compares the opponent's hand frequencies with
-Python's sampler. `bench` times both searches on the same positions.
+observations unchanged.
 """
 
 import argparse
@@ -19,7 +18,6 @@ import json
 import math
 import random
 import sys
-import time
 
 import kahuna_rs
 
@@ -27,9 +25,6 @@ from lab import (
     _env,  # noqa: F401  (sys.path + torch stub)
     value,
 )
-from lab.ismcts import ISMCTSAgent
-from lab.rs_agent import RSAgent
-from meeple.games.kahuna.determinize import resample_from_infostate
 from meeple.games.kahuna.engine import ISLANDS, KahunaGame, KahunaState
 from meeple.games.kahuna.heuristic import evaluate
 
@@ -162,18 +157,6 @@ def positions(games: list[list[int]], count: int, seed: int) -> list[list[int]]:
     return out
 
 
-def uncertain(games: list[list[int]], count: int, seed: int) -> list[list[int]]:
-    """Positions where the mover cannot deduce the opponent's hand."""
-    out = []
-    for actions in positions(games, 20 * count, seed):
-        viewer = state_after(actions).to_move
-        if len({tuple(h) for h in kahuna_rs.resample_hands(actions, viewer, 0, 50)}) > 1:
-            out.append(actions)
-            if len(out) == count:
-                break
-    return out
-
-
 def state_after(actions: list[int]) -> KahunaState:
     s = KahunaGame().new_initial_state()
     for a in actions:
@@ -198,7 +181,7 @@ def run_engine(games: list[list[int]]):
         sys.exit(1)
 
 
-def run_determinize(games: list[list[int]], count: int, samples: int):
+def run_determinize(games: list[list[int]], count: int):
     bad = 0
     for i, actions in enumerate(positions(games, count, seed=1)):
         for viewer in (0, 1):
@@ -208,65 +191,17 @@ def run_determinize(games: list[list[int]], count: int, samples: int):
                 print(f"position {i} viewer {viewer}: inconsistent world")
     print(f"determinize: {count} positions x 2 viewers, {bad} inconsistent")
 
-    # Opponent hand composition: mean count per island over `samples`
-    # worlds from each sampler, compared by a two-sample z score.
-    rng = random.Random(2)
-    worst = 0.0
-    for i, actions in enumerate(uncertain(games, 6, seed=3)):
-        s = state_after(actions)
-        viewer = s.to_move
-        opponent = 1 - viewer
-        worlds = [resample_from_infostate(s, viewer, rng) for _ in range(samples)]
-        py = [_counts(w.hands[opponent]) for w in worlds]
-        rs = kahuna_rs.resample_hands(actions, viewer, 100 + i, samples)
-        diffs = []
-        for island in range(len(ISLANDS)):
-            a = [h[island] for h in py]
-            b = [h[island] for h in rs]
-            ma, mb = sum(a) / samples, sum(b) / samples
-            va = sum((x - ma) ** 2 for x in a) / samples
-            vb = sum((x - mb) ** 2 for x in b) / samples
-            se = math.sqrt((va + vb) / samples)
-            z = 0.0 if se == 0 else (ma - mb) / se
-            worst = max(worst, abs(z))
-            diffs.append(f"{ISLANDS[island]} {ma:.3f}/{mb:.3f}")
-        print(f"position {i} (len {len(actions)}, viewer {viewer}) py/rs: " + ", ".join(diffs))
-    print(f"hand frequencies: {samples} samples per sampler, max |z| {worst:.2f}")
-
-
-def run_bench(games: list[list[int]], count: int):
-    spots = positions(games, count, seed=4)
-    for iterations in (1000, 2000):
-        totals = {"python": [0, 0.0], "rust": [0, 0.0]}
-        for i, actions in enumerate(spots):
-            s = state_after(actions)
-            agents = [("python", ISMCTSAgent(iterations=iterations)), ("rust", RSAgent(iterations))]
-            # Alternate which runs first, since the machine's load drifts.
-            for name, agent in agents if i % 2 == 0 else agents[::-1]:
-                start = time.perf_counter()
-                agent.select_action(s, random.Random(i))
-                totals[name][1] += time.perf_counter() - start
-                totals[name][0] += agent.last_iterations
-        rates = {name: n / sec for name, (n, sec) in totals.items()}
-        print(
-            f"{iterations} iterations, {count} positions: python {rates['python']:.0f}/s, "
-            f"rust {rates['rust']:.0f}/s, ratio {rates['rust'] / rates['python']:.1f}"
-        )
-
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("check", choices=["engine", "determinize", "bench"])
+    ap.add_argument("check", choices=["engine", "determinize"])
     ap.add_argument("--positions", type=int, default=300)
-    ap.add_argument("--samples", type=int, default=2000)
     args = ap.parse_args()
     games = load_games()
     if args.check == "engine":
         run_engine(games)
-    elif args.check == "determinize":
-        run_determinize(games, args.positions, args.samples)
     else:
-        run_bench(games, min(args.positions, 20))
+        run_determinize(games, args.positions)
 
 
 if __name__ == "__main__":

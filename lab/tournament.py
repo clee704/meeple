@@ -3,17 +3,16 @@
     python3 -m lab.tournament A B [--games N] [--seed S] [--workers W] [--log PATH]
 
 Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
-greedy, plus rules from lab/rules.py), or `ismcts[:key=value,...]` with keys
-from ISMCTSAgent's constructor, e.g. `ismcts:iterations=200,rollout=trunc`, or
-`llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
+greedy, plus rules from lab/rules.py), `rs[:key=value,...]` with keys from
+RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
+or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
 (or null) in `a_name`/`b_name`. A name its seat would not get is rejected:
 `-exact` needs a kahuna_rs wheel with the exact sampler, and a sampling name
 without it a checkout from before `versions.EXACT_COMMIT`.
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
-`--workers 1` plays in this process, as an `ismcts` agent with `trees` > 1
-and `parallel` needs for its own pool.
+`--workers 1` plays in this process.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
 also writes one JSON line per game to PATH: every action from the initial
 state (chance outcomes included, so the game replays exactly) and, for each
@@ -37,7 +36,6 @@ from lab import (
     _env,  # noqa: F401
     versions,
 )
-from lab.ismcts import ISMCTSAgent, _player_key
 from lab.llm import LLMAgent
 from lab.rules import RuleAgent
 from meeple.ai.base import Agent
@@ -47,12 +45,8 @@ from meeple.games.kahuna.engine import KahunaGame
 from meeple.games.kahuna.heuristic import evaluate
 
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-# This code's Python determinizer samples the exact posterior; old builds lack
-# the constant, so their result rows carry no `a_exact`/`b_exact`. `rs:`
-# seats go by their wheel's own flag instead (`exact_sampler`).
-EXACT_SAMPLER = True
 # Specs that select an agent with its defaults; anything else bare is a version name.
-BARE_KINDS = ("random", "greedy", "ismcts", "rs", "llm")
+BARE_KINDS = ("random", "greedy", "rs", "llm")
 
 
 def _coerce(value: str):
@@ -75,13 +69,14 @@ def exact_sampler(spec: str) -> bool:
     """Whether the seat for resolved `spec` samples worlds exactly. An `rs:`
     seat asks the loaded kahuna_rs wheel, whose file name is reused across
     builds, so an old wheel (without the flag) counts as the old sampler.
-    A `rules:` seat with a base goes by its base."""
+    A `rules:` seat with a base goes by its base; other seats sample no
+    hidden cards, so they count as exact."""
     kind, _, args = spec.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
     if base:
         return exact_sampler(resolve(base))
     if kind != "rs":
-        return EXACT_SAMPLER
+        return True
     import kahuna_rs  # imported here because it needs the wheel
 
     return getattr(kahuna_rs, "EXACT_SAMPLER", False)
@@ -93,8 +88,9 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
     a version name this seat would not get, since its sampler differs; a
     `rules:` seat's base is checked the same way."""
     kind, _, args = arg.partition(":")
-    if kind == "rules" and "@" in args:
-        seat(args.partition("@")[2], start)
+    base = args.partition("@")[2] if kind == "rules" else ""
+    if base:
+        seat(base, start)
     spec = resolve(arg)
     exact = exact_sampler(spec)
     got = versions.name(spec, start, exact)
@@ -124,12 +120,6 @@ def make_agent(spec: str) -> Agent:
         return RuleAgent(names.split(","), make_agent(base) if base else None)
     if name == "llm":
         return LLMAgent(**dict(item.split("=") for item in filter(None, args.split(","))))
-    if name == "ismcts":
-        kwargs = {}
-        for item in filter(None, args.split(",")):
-            k, v = item.split("=")
-            kwargs[k] = _coerce(v)
-        return ISMCTSAgent(**kwargs)
     if name == "rs":
         # Imported here because it needs the kahuna_rs wheel.
         from lab.rs_agent import RSAgent
@@ -142,13 +132,14 @@ def make_agent(spec: str) -> Agent:
     raise ValueError(f"unknown agent spec {spec!r}")
 
 
-def _root_stats(state, agent: ISMCTSAgent, t: int) -> dict:
+def _root_stats(state, agent, t: int) -> dict:
+    """The log record of `agent`'s (an `RSAgent`) last search."""
     me = state.current_player()
     stats = []
     for a in state.legal_actions():
-        ch = agent.last_root.children.get(_player_key(me, a, me))
-        if ch is not None and ch.visits:
-            stats.append([a, ch.visits, round(ch.reward / ch.visits, 3)])
+        visits, reward = agent.last_stats.get(a, (0, 0.0))
+        if visits:
+            stats.append([a, visits, round(reward / visits, 3)])
     return {"t": t, "p": me, "n": agent.last_iterations, "stats": stats}
 
 
@@ -173,13 +164,11 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
             action = chance_rng.choices(outcomes, probs)[0]
         else:
             agent = agents[p]
-            if isinstance(agent, ISMCTSAgent):
-                agent.last_root = None
             t = time.perf_counter()
             action = agent.select_action(s, rngs[p])
             times[p] += time.perf_counter() - t
             calls[p] += 1
-            if log and getattr(agent, "last_root", None) is not None:
+            if log and getattr(agent, "last_stats", None) is not None:
                 decisions.append(_root_stats(s, agent, len(actions)))
             if log and getattr(agent, "last_value", None) is not None:
                 values.append([len(actions), round(agent.last_value, 4)])
@@ -238,18 +227,6 @@ def git_commit() -> str | None:
     return out.stdout.strip() or None
 
 
-def _own_pool(spec: str) -> bool:
-    """Whether the agent of `spec` starts its own process pool per search."""
-    name, _, args = resolve(spec).partition(":")
-    if name == "rules":  # the base agent after `@` searches for it
-        base = args.partition("@")[2]
-        return bool(base) and _own_pool(base)
-    if name != "ismcts":
-        return False
-    agent = make_agent(spec)
-    return agent.trees > 1 and agent.parallel
-
-
 def run(
     spec_a: str,
     spec_b: str,
@@ -265,9 +242,6 @@ def run(
     begun = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(start))
     spec_a, name_a, exact_a = seat(spec_a, begun)
     spec_b, name_b, exact_b = seat(spec_b, begun)
-    # Pool workers are daemonic and cannot start the agent's own pool.
-    if workers > 1 and (_own_pool(spec_a) or _own_pool(spec_b)):
-        raise ValueError("an agent with trees>1,parallel=1 needs --workers 1")
     jobs = [(spec_a, spec_b, seed, i, log_path is not None) for i in range(games)]
     rows = []
     log = None

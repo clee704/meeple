@@ -68,7 +68,8 @@ class State(ABC):
         every visible opponent action taken as given — never from an
         opponent model. Belief-weighted determinization belongs in `ai/`,
         layered on top of this chance-correct sampler. Perfect-info games
-        return `self` (states are immutable)."""
+        return `self` (states are immutable). A game without a sampler may
+        raise `NotImplementedError`."""
 
 
 class Game(ABC):

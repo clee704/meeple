@@ -7,13 +7,13 @@
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
 in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
-gets no name. Defaults are those of `RSAgent` when the run started. A seat
-that samples exactly (from `EXACT_COMMIT` on; an `rs:` seat by its kahuna_rs
-wheel's `EXACT_SAMPLER`, others by `lab.tournament.EXACT_SAMPLER`) gets
-`-exact` unless its spec skips sampling (`cheat`), so older names keep
-meaning the old sampler, and `lab.tournament` rejects a name whose sampler
-its seat lacks. Time budgets (`seconds=`),
-`ismcts:`, `rules:` and `llm:` specs get no name. `spec(name)` is the
+gets no name. Defaults are those of `RSAgent` when the run started. An
+`rs:` seat that samples exactly (from `EXACT_COMMIT` on, by its kahuna_rs
+wheel's `EXACT_SAMPLER`) gets `-exact` unless its spec skips sampling
+(`cheat`), so older names keep meaning the old sampler, and `lab.tournament`
+rejects a name whose sampler its seat lacks. Time budgets (`seconds=`),
+`rules:` and `llm:` specs get no name, nor do `ismcts:` specs, a retired
+Python agent that old result rows still contain. `spec(name)` is the
 inverse, with every setting explicit, and `commit(name)` the first commit
 that runs it.
 """
@@ -49,13 +49,14 @@ FLAGS = {"mo", "cheat", "mast_island"}
 # Commit e5d8a59 (14:55:22) changed the default leaf from heuristic to fit; the
 # run started at 14:55:01 already used fit (lab/NOTES.md, phase 3 table).
 FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
-# The first commit that both runs the fixed exact sampler (without the crash
-# when thinning rules out every world) and records it in `a_exact`/`b_exact`.
-# `rs:` seats run the exact sampler from 0af4e09 (Python seats from bcb51e3)
-# without recording it, and from 0af4e09 to 66c594d under the old name. A
-# name without `-exact` means the old sampler, which runs at commits before
-# those.
-EXACT_COMMIT = "4138cbb"
+# `rs:` seats run the exact sampler from 0af4e09 on, under the old names at
+# 0af4e09 itself. 57531e2 through 4f78409 name a run `-exact` by its start
+# time (`EXACT_SINCE`, 0af4e09's commit time) whatever its build samples;
+# a3bea6d onward names by the code's flag and records it in
+# `a_exact`/`b_exact`. EXACT_COMMIT, 9122fde, is the first commit with the
+# current sampler (cap 1 << 20). A name without `-exact` means the old
+# sampler, which runs at commits before 0af4e09.
+EXACT_COMMIT = "9122fde"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
 LEAF_BIN = [
@@ -79,7 +80,7 @@ COMMITS = [
     "53901f5",
     "5921182",
     "a0e7e6d",
-    "4138cbb",
+    "9122fde",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -223,7 +224,7 @@ def main():
         else:
             runs = (
                 "a sampling name without -exact means the old sampler, which rs seats run"
-                " at commits before 0af4e09 (Python seats before bcb51e3); this is one"
+                " at commits before 0af4e09; this is one"
             )
         print(f"""{version}
   spec:   {s}
