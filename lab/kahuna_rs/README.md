@@ -59,6 +59,8 @@ uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-g
 ```
 
 The wheels (abi3, Python 3.9 and later) land in the gitignored `wheels/`.
+Every build reuses their file names, and uv caches an install by file name,
+so add `--reinstall-package kahuna-rs` to the first `uv run` after a rebuild.
 
 ## Run
 
