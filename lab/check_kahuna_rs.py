@@ -182,6 +182,8 @@ def run_engine(games: list[list[int]]):
 
 
 def run_determinize(games: list[list[int]], count: int):
+    if not games:
+        sys.exit("determinize: no games in lab/selfplay/p2-*.jsonl or scale-*.jsonl")
     bad = 0
     for i, actions in enumerate(positions(games, count, seed=1)):
         for viewer in (0, 1):

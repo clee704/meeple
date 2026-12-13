@@ -1,4 +1,4 @@
-"""Exit status of the engine parity check; skipped without the kahuna_rs wheel.
+"""Exit status of the engine and world checks; skipped without the kahuna_rs wheel.
 
 python3 -m unittest lab.test_check_kahuna_rs
 """
@@ -40,6 +40,9 @@ class EngineCheckTest(unittest.TestCase):
     def test_no_games_fails(self):
         with self.assertRaises(SystemExit) as cm:
             self.run_engine([])
+        self.assertIn("no games", cm.exception.code)
+        with self.assertRaises(SystemExit) as cm:
+            check.run_determinize([], 1)
         self.assertIn("no games", cm.exception.code)
 
 
