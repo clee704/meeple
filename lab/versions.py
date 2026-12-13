@@ -7,8 +7,9 @@
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
 in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
-gets no name. Defaults are those of `RSAgent` when the run started. Runs
-started from `EXACT_SINCE` on sample worlds exactly and end in `-exact`, so
+gets no name. Defaults are those of `RSAgent` when the run started. A seat
+whose code declares the exact sampler (`lab.tournament.EXACT_SAMPLER`, from
+`EXACT_COMMIT` on) gets `-exact` unless its spec skips sampling (`cheat`), so
 older names keep meaning the old sampler. Time budgets (`seconds=`),
 `ismcts:`, `rules:` and `llm:` specs get no name. `spec(name)` is the
 inverse, with every setting explicit, and `commit(name)` the first commit
@@ -46,9 +47,8 @@ FLAGS = {"mo", "cheat", "mast_island"}
 # Commit e5d8a59 (14:55:22) changed the default leaf from heuristic to fit; the
 # run started at 14:55:01 already used fit (lab/NOTES.md, phase 3 table).
 FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
-# Commit 0af4e09 (its local commit time) replaced the Rust determinizer with
-# the exact sampler; runs started from then on get the `exact` token.
-EXACT_COMMIT, EXACT_SINCE = "0af4e09", "2026-12-12T15:08:09"
+# Commit 0af4e09 replaced the Rust determinizer with the exact sampler.
+EXACT_COMMIT = "0af4e09"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
 LEAF_BIN = [
@@ -124,8 +124,9 @@ def _net_tag(path: str | None, start: str) -> str | None:
     return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), None)
 
 
-def name(spec: str, start: str) -> str | None:
-    """Short name for `spec` from a run started at `start` (ISO), or None if not rated."""
+def name(spec: str, start: str, exact: bool = False) -> str | None:
+    """Short name for `spec` from a run started at `start` (ISO) by code with the
+    exact sampler if `exact`, or None if not rated."""
     if spec in ("greedy", "random"):
         return spec
     kind, _, args = spec.partition(":")
@@ -145,7 +146,7 @@ def name(spec: str, start: str) -> str | None:
     for k in [k for k in DEFAULTS if k in opts] + sorted(set(opts) - set(DEFAULTS)):
         if opts[k] != DEFAULTS.get(k):
             parts.append(TAGS.get(k, k) + ("" if k in FLAGS else _fmt(opts[k])))
-    if start >= EXACT_SINCE:
+    if exact and not opts.get("cheat"):  # `cheat` searches the true state
         parts.append("exact")
     return "-".join(parts)
 
@@ -208,8 +209,8 @@ def main():
         s, c = spec(version), commit(version)
         print(f"""{version}
   spec:   {s}
-  commit: {c} (later commits also run it, except that from {EXACT_COMMIT} on
-          a name without -exact runs as its -exact twin; play two versions at the newer one's)
+  commit: {c} (later commits also run it; a name with -exact runs from {EXACT_COMMIT}
+          on, one without only at commits before it; play two versions at the newer one's)
   run:
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs

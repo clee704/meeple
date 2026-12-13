@@ -2,7 +2,8 @@
 
     uv run --no-project --python 3.14 --with numpy python -m lab.elo [--specs]
 
-Names come from `lab.versions.name()` at each run's start time (`when - wall_sec`);
+Names come from `lab.versions.name()` at each run's start time (`when - wall_sec`)
+and each seat's `a_exact`/`b_exact` flag;
 unnamed agents (time budgets, nets not in `NETS`, `ismcts:`, `rules:`, `llm:`)
 are skipped.
 
@@ -43,7 +44,8 @@ def load(paths) -> tuple[dict, dict]:
                 continue
             row = json.loads(line)
             start = start_time(row)
-            a, b = name(row["a"], start), name(row["b"], start)
+            a = name(row["a"], start, row.get("a_exact", False))
+            b = name(row["b"], start, row.get("b_exact", False))
             if a is None or b is None or a == b:
                 continue
             specs[a].add(row["a"])

@@ -45,6 +45,9 @@ from meeple.games.kahuna.engine import KahunaGame
 from meeple.games.kahuna.heuristic import evaluate
 
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+# This code's determinizers sample the exact posterior; old builds lack the
+# constant, so their result rows carry no `a_exact`/`b_exact`.
+EXACT_SAMPLER = True
 # Specs that select an agent with its defaults; anything else bare is a version name.
 BARE_KINDS = ("random", "greedy", "ismcts", "rs", "llm")
 
@@ -251,8 +254,10 @@ def run(
     return {
         "a": spec_a,
         "b": spec_b,
-        "a_name": versions.name(spec_a, begun),
-        "b_name": versions.name(spec_b, begun),
+        "a_name": versions.name(spec_a, begun, EXACT_SAMPLER),
+        "b_name": versions.name(spec_b, begun, EXACT_SAMPLER),
+        "a_exact": EXACT_SAMPLER,
+        "b_exact": EXACT_SAMPLER,
         "games": games,
         "seed": seed,
         "wins": wins,

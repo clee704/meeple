@@ -29,7 +29,7 @@ from lab import (
     _env,  # noqa: F401
     versions,
 )
-from lab.tournament import make_agent, resolve
+from lab.tournament import EXACT_SAMPLER, make_agent, resolve
 from meeple.ai.base import Agent
 from meeple.web.app import create_app
 from meeple.web.matches import MatchStore
@@ -117,7 +117,7 @@ def main() -> None:
     specs = {}
     for agent in args.agent or DEFAULT_AGENTS:
         make_agent(agent)  # fail on a bad name or spec before serving
-        name = versions.name(resolve(agent), started) or agent
+        name = versions.name(resolve(agent), started, EXACT_SAMPLER) or agent
         if name in ratings:
             name = f"{name} (Elo {ratings[name][0]:.0f})"
         specs[name] = agent

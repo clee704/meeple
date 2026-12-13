@@ -4,11 +4,14 @@ uv run --no-project --python 3.14 --with numpy python -m unittest lab.test_elo
 """
 
 import importlib.util
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 if HAVE_NUMPY:
-    from lab.elo import fit, misfit
+    from lab.elo import fit, load, misfit
 
 
 @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
@@ -93,6 +96,22 @@ class MisfitTest(unittest.TestCase):
         for x, y in ("ba", "cb", "dc", "ed"):
             pairs[x, y] = [400, 399.0]
         self.assertEqual(len(misfit(pairs)[2]), 6)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "needs numpy")
+class LoadTest(unittest.TestCase):
+    def test_exact_flag_splits_a_spec(self):
+        # The same specs pool under different names with and without the
+        # code's exact-sampler flag.
+        row = {"a": "rs:iterations=2000", "b": "greedy", "games": 2, "wins": 1, "draws": 0}
+        row |= {"when": "2026-12-12T16:00:00", "wall_sec": 60}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.jsonl"
+            lines = [json.dumps(row | {"a_exact": True, "b_exact": True}), json.dumps(row)]
+            path.write_text("\n".join(lines) + "\n")
+            pairs, specs = load([path])
+        self.assertEqual(set(specs), {"fit-2k-c1-exact", "fit-2k-c1", "greedy"})
+        self.assertEqual(len(pairs), 2)
 
 
 if __name__ == "__main__":
