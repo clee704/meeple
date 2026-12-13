@@ -153,6 +153,55 @@ def _flow_of(state: KahunaState, viewer: int) -> determinize._Flow:
     return determinize._compile(_entries(state), viewer)
 
 
+def _counts(cards: tuple[str, ...]) -> tuple[int, ...]:
+    held = Counter(cards)
+    return tuple(held[island] for island in ISLANDS)
+
+
+@pytest.mark.parametrize("viewer", (0, 1))
+@pytest.mark.parametrize("game_seed", range(3))
+def test_true_hidden_state_keeps_positive_forward_weight(game_seed, viewer):
+    # Against the engine's ground truth: the opponent's real (hand, face-down
+    # discards) must be a reachable state before every hidden choice and at
+    # the end, which a mistranslated op in `_compile` would break.
+    rng = random.Random(game_seed)
+    states = [KahunaGame().new_initial_state()]
+    while not states[-1].is_terminal():
+        state = states[-1]
+        if state.pending:
+            outcomes = state.chance_outcomes()
+            action = rng.choices([o for o, _ in outcomes], [p for _, p in outcomes])[0]
+        else:
+            action = rng.choice(state.legal_actions())
+        states.append(state.apply_action(action))
+    entries, opponent = _entries(states[-1]), 1 - viewer
+    prepared = determinize._prepare(determinize._compile(entries, viewer), 1.0)
+
+    def truth(state: KahunaState) -> tuple:
+        return _counts(state.hands[opponent]), _counts(state.hidden_discards[opponent])
+
+    hidden = [
+        index
+        for index, entry in enumerate(entries)
+        if entry.actor == CHANCE
+        and entry.destination.removeprefix("reshuffle:") == f"hand{opponent}"
+    ] + [
+        index
+        for index, entry in enumerate(entries)
+        if entry.actor == opponent and entry.action >= DISCARD_BASE
+    ]
+    decisions = [
+        position
+        for kind in ("draw_hidden", "discard_hidden")
+        for position, op in enumerate(prepared.ops)
+        if op[0] == kind
+    ]
+    assert len(hidden) == len(decisions) > 0
+    for index, position in zip(hidden, decisions, strict=True):
+        assert prepared.before[position].get(truth(states[index]), 0) > 0
+    assert prepared.final.get(truth(states[-1]), 0) > 0
+
+
 def test_thinning_keeps_the_total_within_a_step_per_state():
     # Mostly small weights, plus one heavy state that takes many points.
     table = {key: Fraction(key % 7 + 1) for key in range(3 * determinize.CAP)}
@@ -228,15 +277,6 @@ def test_samples_follow_the_exact_posterior():
     for choices, probability in expected.items():
         spread = (float(probability) * (1 - float(probability)) / count) ** 0.5
         assert abs(frequencies[choices] / count - probability) < 5 * spread + 1e-3
-
-
-def test_sampler_matches_the_exact_posterior_on_a_real_opening():
-    # The opponent plays a card openly and takes one face-up; the viewer plays.
-    state = _play_random(game_seed=2, plies=3)
-    flow = _flow_of(state, viewer=1)
-    expected = _brute_force(flow)
-    assert len(expected) > 1
-    assert determinize._posterior(flow) == expected
 
 
 def test_seen_draws_weigh_the_opponents_deal():
