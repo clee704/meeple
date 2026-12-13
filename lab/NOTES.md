@@ -707,8 +707,8 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
 gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) ties
-`nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. Both samplers
-now draw hidden cards from the exact posterior, and runs from then on are
+`nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. The sampler
+now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
 `nn4-search-20k-c2-mast0.25-nst4-exact`. Next action: measure the exact
 sampler against `nn4-search-20k-c2-mast0.25-nst4` with the cross-build
