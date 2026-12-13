@@ -145,6 +145,10 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
 def make_agent(spec: str) -> Agent | builds.BuildAgent:
     inner, build = builds.split_build(spec)
     if build is not None:
+        kind, _, args = inner.partition(":")
+        names, _, base = args.partition("@")
+        if kind == "rules" and base:  # resolve the base as `seat` checked it, here
+            inner = f"rules:{names}@{resolve(base)}"
         return builds.BuildAgent(resolve(inner), build)
     name, _, args = resolve(spec).partition(":")
     if name == "random":
@@ -191,7 +195,7 @@ def play_game(job: tuple[str, str, int, int, bool]) -> dict:
     rngs = {p: random.Random(f"{seed}:{index}:p{p}") for p in (0, 1)}
     for p, agent in agents.items():
         if isinstance(agent, builds.BuildAgent):
-            agent.start(f"{seed}:{index}:p{p}")  # seeds its own copy of rngs[p]
+            agent.start(p, f"{seed}:{index}:p{p}", log)  # seeds its own copy of rngs[p]
     times = {0: 0.0, 1: 0.0}
     calls = {0: 0, 1: 0}
     actions: list[int] = []

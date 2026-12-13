@@ -95,20 +95,26 @@ def sampler(commit: str) -> tuple[int | None, bool]:
 class BuildAgent:
     """Agent `spec` from the build of `commit`. It keeps its own
     `random.Random(seed)` in the build's process, seeded as the tournament
-    seeds an in-process agent, so it plays as it would in that build."""
+    seeds an in-process agent, so it plays as it would in that build. Both
+    seats of a game can come from one build: the driver keeps an agent per
+    seat."""
 
     def __init__(self, spec: str, commit: str):
         self.spec, self.driver = spec, driver(commit)
+        self.seat: int | None = None
         self.last_value: float | None = None
-        # The log record of the last search, from the build's `_root_stats`.
+        # The log record of the last search, from the build's `_root_stats`,
+        # when the game is logged.
         self.last_record: dict | None = None
 
-    def start(self, seed: str) -> None:
-        self.driver.ask({"spec": self.spec, "seed": seed})
+    def start(self, seat: int, seed: str, log: bool) -> None:
+        self.seat = seat
+        self.driver.ask({"seat": seat, "spec": self.spec, "seed": seed, "log": log})
 
     def move(self, state, actions: list[int]) -> int:
         """The action at `state`, reached by `actions` from the initial state."""
-        reply = self.driver.ask({"actions": actions, "legal": state.legal_actions()})
+        msg = {"seat": self.seat, "actions": actions, "legal": state.legal_actions()}
+        reply = self.driver.ask(msg)
         self.last_value, self.last_record = reply["value"], reply["record"]
         return reply["action"]
 
@@ -121,8 +127,7 @@ def serve(tree: str) -> None:
     from meeple.games.kahuna.engine import KahunaGame
 
     out, sys.stdout = sys.stdout, sys.stderr  # agents' prints must not reach the replies
-    agent = rng = state = None
-    seen: list[int] = []
+    seats: dict[int, dict] = {}  # per seat: agent, rng, state, seen, log
     for line in sys.stdin:
         msg = json.loads(line)
         try:
@@ -134,11 +139,17 @@ def serve(tree: str) -> None:
                     "exact": bool(getattr(kahuna_rs, "EXACT_SAMPLER", False)),
                 }
             elif "spec" in msg:
-                agent = tournament.make_agent(msg["spec"])
-                rng = random.Random(msg["seed"])
-                state, seen = KahunaGame().new_initial_state(), []
+                seats[msg["seat"]] = {
+                    "agent": tournament.make_agent(msg["spec"]),
+                    "rng": random.Random(msg["seed"]),
+                    "state": KahunaGame().new_initial_state(),
+                    "seen": [],
+                    "log": msg["log"],
+                }
                 reply = {}
             else:
+                game = seats[msg["seat"]]
+                agent, seen, state = game["agent"], game["seen"], game["state"]
                 actions = msg["actions"]
                 if actions[: len(seen)] != seen:
                     raise ValueError("the history does not extend the game so far")
@@ -151,6 +162,7 @@ def serve(tree: str) -> None:
                         raise ValueError(f"action {a} at ply {len(seen)} is illegal in this build")
                     state = state.apply_action(a)
                     seen.append(a)
+                game["state"] = state
                 if state.legal_actions() != msg["legal"]:
                     raise ValueError(f"legal actions differ at ply {len(seen)}")
                 # Builds log a search by `last_root` (before 41d28b0) or
@@ -158,9 +170,9 @@ def serve(tree: str) -> None:
                 searched = [a for a in ("last_root", "last_stats") if hasattr(agent, a)]
                 for a in searched:
                     setattr(agent, a, None)
-                action = agent.select_action(state, rng)
+                action = agent.select_action(state, game["rng"])
                 record = None
-                if any(getattr(agent, a) is not None for a in searched):
+                if game["log"] and any(getattr(agent, a) is not None for a in searched):
                     record = tournament._root_stats(state, agent, len(seen))
                 reply = {"action": action, "value": getattr(agent, "last_value", None)}
                 reply["record"] = record
@@ -177,12 +189,10 @@ def _git(*args: str) -> str:
 
 
 def _contains(commit: str, ancestor: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "merge-base", "--is-ancestor", ancestor, commit], cwd=ROOT
-        ).returncode
-        == 0
-    )
+    code = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, commit], cwd=ROOT)
+    if code.returncode not in (0, 1):  # for example, `ancestor` is not in this clone
+        raise SystemExit(f"cannot tell whether {commit} contains {ancestor}")
+    return code.returncode == 0
 
 
 def prepare(rev: str) -> Path:

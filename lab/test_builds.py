@@ -46,6 +46,17 @@ class OldBuildTest(unittest.TestCase):
         self.assertEqual((line["a_name"], line["a_exact"]), ("fit-200-c1", False))
         self.assertEqual((line["b_name"], line["b_exact"]), ("fit-200-c1-exact", True))
 
+    def test_two_seats_of_one_build(self):
+        # Greedy plays alike in the build and here, so moving it into the
+        # build must leave the game unchanged; a shared agent would not.
+        spec = f"rs:iterations=50@{OLD}"
+        for index in (0, 1):
+            both = play_game((spec, f"greedy@{OLD}", 3, index, True))["game"]
+            one = play_game((spec, "greedy", 3, index, True))["game"]
+            self.assertTrue(both["decisions"])
+            self.assertEqual(both["actions"], one["actions"])
+            self.assertEqual(both["decisions"], one["decisions"])
+
 
 @unittest.skipUnless(HEAD is not None, "needs the git history")
 class PrepareTest(unittest.TestCase):

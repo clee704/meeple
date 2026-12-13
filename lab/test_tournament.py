@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest import mock
 
-from lab.tournament import SAMPLER, resolve, run, seat
+from lab.tournament import SAMPLER, make_agent, resolve, run, seat
 
 
 class ResolveTest(unittest.TestCase):
@@ -106,6 +106,12 @@ class BuildSeatTest(unittest.TestCase):
                     spec, *rest = seat(arg, NOW)
                     self.assertTrue(spec.endswith("@dc12b4f"), spec)
                     self.assertEqual(tuple(rest), expected)
+
+    def test_build_rules_base_resolves_here(self):
+        # `seat` checks the base as this checkout names it, so the build plays that spec.
+        with mock.patch("lab.builds.driver"):
+            agent = make_agent("rules:take3@fit-2k-c1@dc12b4f")
+        self.assertEqual(agent.spec, f"rules:take3@{resolve('fit-2k-c1')}")
 
 
 class RunTest(unittest.TestCase):
