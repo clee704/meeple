@@ -630,11 +630,18 @@ play may have no simple rule.
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
    opponent's possible hands, then backward sampling. It is exact while
-   the forward tables fit 4,096 states and a particle approximation
-   beyond, redone exactly when later evidence rules out every kept state
-   (long runs of face-down discards and blind draws reach 264k states;
-   random games stay under the cap). Measure it against
-   the old sampler with old and new builds playing each other.
+   every forward table fits the cap of 2^20 (1,048,576) states and a
+   particle approximation beyond, redone exactly when later evidence
+   rules out every kept state. Every history measured stays exact: the
+   largest table over 278 discard-heavy histories held 884,238 states
+   (0.32 s and about 100 MiB in Rust), and a replay with 542,220 took
+   0.09 s and about 25 MiB in Rust, 18.6 s and 535 MiB in Python. The
+   old cap of 4,096 states biased legal play: on that replay it gave an
+   island the exact posterior puts at 1/13 in the opponent's hand a
+   probability of 0. Measuring the exact sampler against the old one
+   needs old and new builds in one match, which the cross-build seats of
+   the next PR provide; plain `lab.tournament` rejects that pair in
+   either build.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
@@ -677,9 +684,11 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 (`nn4-search-20k-c2`, Elo 2638, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
-gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the
-play page's default and ties `nn4-search-20k-c2-nst4` (Elo 2661) as the
-strongest agent. Both samplers now draw hidden cards from the exact
-posterior, and runs from then on are named `-exact`. Next action: measure
-the exact sampler against `nn4-search-20k-c2-mast0.25-nst4` (step 3), then
-a policy prior trained on the logged root visits (step 6).
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) ties
+`nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. Both samplers
+now draw hidden cards from the exact posterior, and runs from then on are
+named `-exact`; the play page's default is
+`nn4-search-20k-c2-mast0.25-nst4-exact`. Next action: measure the exact
+sampler against `nn4-search-20k-c2-mast0.25-nst4` with the cross-build
+seats of the next PR (step 3), then a policy prior trained on the logged
+root visits (step 6).
