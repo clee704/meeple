@@ -55,8 +55,10 @@ FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
 # a3bea6d onward names by the code's flag and records it in
 # `a_exact`/`b_exact`. 9122fde has the current sampler (cap 1 << 20), but
 # its wheel reports only `EXACT_SAMPLER`, like the interim wheels capped at
-# 4,096 states, so `lab.tournament` rejects it. EXACT_COMMIT, fad95a6, is
-# the first commit whose wheel reports the current sampler (`SAMPLER` 1).
+# 4,096 states, so `lab.tournament` rejects it, as it rejects a wheel with
+# neither (0af4e09 up to 4138cbb sample exactly without reporting it).
+# EXACT_COMMIT, fad95a6, is the first commit whose wheel reports the current
+# sampler (`SAMPLER` 1).
 # A name without `-exact` means the old sampler, which runs at commits
 # before 0af4e09.
 EXACT_COMMIT = "fad95a6"

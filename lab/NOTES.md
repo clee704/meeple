@@ -52,9 +52,11 @@ that commit. Seats that sample worlds exactly (from `EXACT_COMMIT` in
 `lab/versions.py` on; the result row's `a_exact`/`b_exact`, from the
 loaded wheel's `SAMPLER`) have names ending in `-exact`, e.g.
 `nn2-search-20k-c2-exact`; a sampling name without it means the old
-sampler. `lab.tournament` rejects a wheel built from other sampler code
-and a name whose sampler the seat lacks, so two names play each other only when both are on the same side
-of the change (`cheat` names fit either). Rate
+sampler and runs only at commits before 0af4e09. `lab.tournament` runs
+`rs:` seats only on a wheel that reports this code's `SAMPLER` (wheels from
+0af4e09 up to 4138cbb sample exactly without reporting it) and rejects a
+name whose sampler the seat lacks, so two names play each other only when
+both are on the same side of the change (`cheat` names fit either). Rate
 every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
 see "Elo" under Results):
 
@@ -655,7 +657,13 @@ play may have no simple rule.
      from 884,238 to 6,536 states. It helps less once most islands have
      been mentioned (not measured), so it still needs a cap. It would also
      keep time budgets: the filter runs before a `seconds=` search checks
-     its deadline, so a discard-heavy history can overrun the budget.
+     its deadline, so a discard-heavy history can overrun the budget. And
+     it would bound memory, since backward sampling keeps every forward
+     table: a history in which one player draws blind and discards face
+     down every turn for three rounds peaks at 872 MiB RSS for a
+     2,000-iteration move, while resampling every position of 400 logged
+     games with `nn4-search-20k-c2-mast0.25-nst4` on one side (43,708
+     positions) peaks at 22 MiB and takes at most 1 ms.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games

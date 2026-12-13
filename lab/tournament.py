@@ -8,9 +8,10 @@ RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
 or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
-(or null) in `a_name`/`b_name`. A name its seat would not get is rejected:
-`-exact` needs a kahuna_rs wheel with the exact sampler, and a sampling name
-without it a checkout from before `versions.EXACT_COMMIT`.
+(or null) in `a_name`/`b_name`. `rs:` seats need a kahuna_rs wheel built
+from this checkout, so they sample exactly, and a sampling name without
+`-exact` is rejected: it runs at commits before 0af4e09
+(`python -m lab.versions NAME`).
 Agent A takes seat 0 in even-numbered games and seat 1 in odd ones.
 `--workers 1` plays in this process.
 Appends one JSON line per run to lab/results/<date>.jsonl. With `--log`,
@@ -69,11 +70,11 @@ def resolve(spec: str) -> str:
 
 def exact_sampler(spec: str) -> bool:
     """Whether the seat for resolved `spec` samples worlds exactly. An `rs:`
-    seat asks the loaded kahuna_rs wheel, whose file name is reused across
-    builds: a wheel with this code's `SAMPLER` samples exactly, one with
-    neither `SAMPLER` nor `EXACT_SAMPLER` has the old sampler, and any other
-    raises ValueError. A `rules:` seat with a base goes by its base; other seats sample no
-    hidden cards, so they count as exact."""
+    seat does, and raises ValueError unless the loaded kahuna_rs wheel
+    reports this code's `SAMPLER`: wheel file names are reused across builds,
+    and wheels from 0af4e09 up to 4138cbb sample exactly without reporting
+    it, so no other wheel can be named. A `rules:` seat with a base goes by
+    its base; other seats sample no hidden cards, so they count as exact."""
     kind, _, args = spec.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
     if base:
@@ -82,15 +83,12 @@ def exact_sampler(spec: str) -> bool:
         return True
     import kahuna_rs  # imported here because it needs the wheel
 
-    sampler = getattr(kahuna_rs, "SAMPLER", None)
-    if sampler == SAMPLER:
-        return True
-    if sampler is not None or getattr(kahuna_rs, "EXACT_SAMPLER", False):
+    if getattr(kahuna_rs, "SAMPLER", None) != SAMPLER:
         raise ValueError(
             "the loaded kahuna_rs wheel was built from other sampler code;"
             " rebuild it from this checkout (lab/kahuna_rs/README.md)"
         )
-    return False
+    return True
 
 
 def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
@@ -106,11 +104,6 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
     exact = exact_sampler(spec)
     got = versions.name(spec, start, exact)
     if spec != arg and got != arg:
-        if arg.endswith("-exact") and not exact:
-            raise ValueError(
-                f"{arg} needs the exact sampler, which the loaded kahuna_rs wheel lacks;"
-                f" build it at {versions.EXACT_COMMIT} or later"
-            )
         if got and got == f"{arg}-exact":
             raise ValueError(
                 f"{arg} names the old sampler; run it at the commit"

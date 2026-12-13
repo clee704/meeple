@@ -354,8 +354,9 @@ fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("EXACT_SAMPLER", true)?;
     // The sampler's revision, by which `lab.tournament` names this wheel's
     // seats, since wheel file names are reused across builds. 1 is the exact
-    // posterior with tables capped at 1 << 20 states; a wheel with
-    // EXACT_SAMPLER and no SAMPLER may cap them at 4,096.
+    // posterior with tables capped at 1 << 20 states; earlier exact wheels,
+    // with EXACT_SAMPLER alone or (before 4138cbb) neither, may cap them at
+    // 4,096.
     m.add("SAMPLER", 1)?;
     Ok(())
 }
