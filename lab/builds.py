@@ -4,8 +4,9 @@
 
 `prepare` extracts the commit's tree (`git archive`) into the gitignored
 `lab/builds/<short commit>/`, builds its kahuna_rs wheels there for macOS arm64
-and Linux x86_64 (lab/kahuna_rs/README.md), removes Cargo's `target/`, and
-writes `BUILD.json` with the full commit. The agent spec `X@<short commit>`
+and Linux x86_64 (lab/kahuna_rs/README.md), removes Cargo's `target/`, checks
+that the wheel for this OS imports, and writes `BUILD.json` with the full
+commit. The agent spec `X@<short commit>`
 then plays X from that build: `BuildAgent` starts this file as a script in a
 uv environment with the build's wheel for this OS, with cwd and sys.path at
 the build's tree, and asks it for moves over JSON lines. As a script this
@@ -13,10 +14,11 @@ file imports only the stdlib and the build's own `lab.tournament` and engine,
 so it serves trees older than itself, as long as the engine's actions and
 `make_agent(spec)` keep their meaning. `sampler(C)` reports the `SAMPLER`
 and `EXACT_SAMPLER` of the build's wheel, which `lab.tournament` reads to
-name the side. `prepare` refuses commits that
-contain 0af4e09 but not fad95a6: their wheels sample exactly and report
-`EXACT_SAMPLER` alone or no marker, so no agent of theirs can be named. On
-the server, sync the builds as well as today's wheels (`--sync lab/builds`).
+name the side; `lab.versions.name` names X only if X is a canonical spec.
+`prepare` refuses commits that contain 0af4e09 but not fad95a6: their
+wheels sample exactly and report `EXACT_SAMPLER` alone or no marker, so no
+agent of theirs can be named. On the server, sync the builds as well as
+today's wheels (`--sync lab/builds`).
 """
 
 import json
@@ -54,11 +56,7 @@ class Driver:
         wheels = sorted((tree / "lab" / "kahuna_rs" / "wheels").glob(WHEEL))
         if len(wheels) != 1:
             raise FileNotFoundError(f"want one {WHEEL} wheel in {tree}, found {len(wheels)}")
-        # The wheel has the same file name in every build, so uv must not
-        # reuse another build's install of it.
-        cmd = ["uv", "run", "-q", "--no-project", "--python", "3.14", "--reinstall-package"]
-        cmd += ["kahuna-rs", "--with", str(wheels[0]), "--with", "numpy"]
-        cmd += ["python", "-I", __file__, "serve", str(tree)]
+        cmd = _python(wheels[0]) + ["--with", "numpy", "python", "-I", __file__, "serve", str(tree)]
         self.proc = subprocess.Popen(
             cmd, cwd=tree, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         )
@@ -75,14 +73,17 @@ class Driver:
         return reply
 
 
-_drivers: dict[str, Driver] = {}
+_drivers: dict[tuple[int, str], Driver] = {}
 
 
 def driver(commit: str) -> Driver:
-    """This process's driver for the build of `commit`, started on first use."""
-    if commit not in _drivers:
-        _drivers[commit] = Driver(commit)
-    return _drivers[commit]
+    """This process's driver for the build of `commit`, started on first use.
+    Keyed by process too: a forked pool worker inherits the cache, and must
+    not share its parent's driver."""
+    key = (os.getpid(), commit)
+    if key not in _drivers:
+        _drivers[key] = Driver(commit)
+    return _drivers[key]
 
 
 def sampler(commit: str) -> tuple[int | None, bool]:
@@ -188,6 +189,14 @@ def _git(*args: str) -> str:
     ).stdout.strip()
 
 
+def _python(wheel: Path) -> list[str]:
+    """The start of a `uv run` command for Python 3.14 with `wheel`. The wheel
+    has the same file name in every build, so uv must not reuse another
+    build's install of it."""
+    uv = ["uv", "run", "-q", "--no-project", "--python", "3.14"]
+    return [*uv, "--reinstall-package", "kahuna-rs", "--with", str(wheel)]
+
+
 def _contains(commit: str, ancestor: str) -> bool:
     code = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, commit], cwd=ROOT)
     if code.returncode not in (0, 1):  # for example, `ancestor` is not in this clone
@@ -221,6 +230,11 @@ def prepare(rev: str) -> Path:
     ):
         subprocess.run(cmd, cwd=rs, env=env, check=True)
     shutil.rmtree(rs / "target")  # Cargo's artifacts, most of the tree's size
+    # The macOS linker workaround does not hold for every tree (3b8cd13's
+    # wheel fails with a misaligned LINKEDIT string pool), so try the import.
+    (wheel,) = (rs / "wheels").glob(WHEEL)
+    if subprocess.run([*_python(wheel), "python", "-I", "-c", "import kahuna_rs"]).returncode:
+        raise SystemExit(f"{wheel.name} of {rev} does not import (above); {tree} is not a build")
     # Written last: a build without it is incomplete.
     (tree / "BUILD.json").write_text(json.dumps({"commit": full}) + "\n")
     return tree

@@ -27,6 +27,7 @@ import uvicorn
 
 from lab import (
     _env,  # noqa: F401
+    builds,
     tournament,
 )
 from lab.tournament import make_agent
@@ -117,6 +118,8 @@ def main() -> None:
     ratings = elo.fit(elo.load(sorted(elo.RESULTS.glob("*.jsonl")))[0])
     specs = {}
     for agent in args.agent or DEFAULT_AGENTS:
+        if builds.split_build(agent)[1]:  # `BuildAgent` has no `select_action`
+            raise SystemExit(f"{agent}: an X@C seat plays only in lab.tournament")
         name = tournament.seat(agent, started)[1] or agent  # fail on a bad name or spec
         make_agent(agent)  # before serving
         if name in ratings:

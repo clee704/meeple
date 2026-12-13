@@ -23,6 +23,8 @@ import re
 import sys
 from pathlib import Path
 
+from lab.builds import split_build
+
 # `RSAgent` defaults (lab/rs_agent.py), in the order options appear in names,
 # with their name tags.
 DEFAULTS = {
@@ -137,12 +139,19 @@ def _net_tag(path: str | None, start: str) -> str | None:
     return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), None)
 
 
-def name(spec: str, start: str, exact: bool = False) -> str | None:
-    """Short name for `spec` from a run started at `start` (ISO) by code with the
-    exact sampler if `exact`, or None if not rated."""
-    if spec in ("greedy", "random"):
-        return spec
-    kind, _, args = spec.partition(":")
+def name(agent: str, start: str, exact: bool = False) -> str | None:
+    """Short name for spec `agent` from a run started at `start` (ISO) by code
+    with the exact sampler if `exact`, or None if not rated. An `X@C` seat
+    (`lab.builds`) gets the name of X only if X is that name's canonical spec:
+    C's build fills in omitted settings with its own defaults and files, which
+    `start` does not date."""
+    inner, build = split_build(agent)
+    if build is not None:
+        got = name(inner, start, exact)
+        return got if got is not None and spec(got) == inner else None
+    if agent in ("greedy", "random"):
+        return agent
+    kind, _, args = agent.partition(":")
     if kind != "rs":
         return None
     opts = {k: _num(v) for k, v in (item.split("=") for item in filter(None, args.split(",")))}

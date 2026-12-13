@@ -79,10 +79,14 @@ name or spec. That side runs from C's sources and wheel in a subprocess and is
 named by the sampler of C's wheel: `-exact` if it reports this code's
 `SAMPLER`, the old sampler's name if it reports no marker. So
 `nn4-search-20k-c2-mast0.25-nst4@dc12b4f` is rated as
-`nn4-search-20k-c2-mast0.25-nst4`. `prepare` refuses commits that contain
+`nn4-search-20k-c2-mast0.25-nst4`. A spec gets a name only if it is that
+name's canonical spec (`python -m lab.versions NAME` prints it), since C's
+build fills in omitted settings with C's defaults and files: so
+`rs:iterations=200@C` plays unrated. `prepare` refuses commits that contain
 0af4e09 but not fad95a6, whose wheels sample exactly without reporting
-`SAMPLER`. A build stops at the first action C's engine rejects. On the
-server, add `--sync lab/builds`.
+`SAMPLER`, and fails when the Mac wheel it built does not import, as 3b8cd13's
+does not. A build stops at the first action C's engine rejects. Build seats
+play only in `lab.tournament`. On the server, add `--sync lab/builds`.
 
     python3 -m lab.builds prepare dc12b4f
     uv run --no-project --python 3.14 --reinstall-package kahuna-rs \

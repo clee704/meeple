@@ -114,8 +114,9 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(len(pairs), 2)
 
     def test_build_seat_pools_under_its_name(self):
-        # An `X@C` seat from an old build is named as X without `-exact`.
-        s = "rs:iterations=2000"
+        # An `X@C` seat from an old build, X a canonical spec, is named as X
+        # without `-exact`.
+        s = "rs:iterations=2000,c=1.0,leaf=fit"
         row = {"games": 2, "wins": 1, "draws": 0, "when": "2026-12-12T16:00:00", "wall_sec": 60}
         rows = [
             row | {"a": s, "b": "greedy"},

@@ -6,11 +6,13 @@ skipped without the kahuna_rs wheel or a build of HEAD
         python -m unittest lab.test_builds
 """
 
+import os
 import unittest
+from unittest import mock
 
 from lab import versions
 from lab._env import have_kahuna_rs
-from lab.builds import BUILDS, FIRST_EXACT, FIRST_SAMPLER, prepare, sampler
+from lab.builds import BUILDS, FIRST_EXACT, FIRST_SAMPLER, driver, prepare, sampler
 from lab.tournament import git_commit, play_game, run
 
 HEAD = git_commit()
@@ -42,7 +44,7 @@ class BuildGameTest(unittest.TestCase):
 )
 class OldBuildTest(unittest.TestCase):
     def test_old_build_named_without_exact(self):
-        line = run(f"rs:iterations=200@{OLD}", "rs:iterations=200", 1, 0, 1)
+        line = run(versions.spec("fit-200-c1") + f"@{OLD}", "rs:iterations=200", 1, 0, 1)
         self.assertEqual((line["a_name"], line["a_exact"]), ("fit-200-c1", False))
         self.assertEqual((line["b_name"], line["b_exact"]), ("fit-200-c1-exact", True))
 
@@ -65,6 +67,18 @@ class PrepareTest(unittest.TestCase):
         for rev in (FIRST_EXACT, f"{FIRST_SAMPLER}^"):
             with self.assertRaisesRegex(SystemExit, "does not report SAMPLER"):
                 prepare(rev)
+
+
+class DriverCacheTest(unittest.TestCase):
+    def test_forked_worker_starts_its_own_driver(self):
+        with (
+            mock.patch("lab.builds.Driver", side_effect=lambda commit: object()),
+            mock.patch.dict("lab.builds._drivers", clear=True),
+        ):
+            parent = driver(OLD)
+            self.assertIs(driver(OLD), parent)
+            with mock.patch("os.getpid", return_value=os.getpid() + 1):
+                self.assertIsNot(driver(OLD), parent)
 
 
 if __name__ == "__main__":

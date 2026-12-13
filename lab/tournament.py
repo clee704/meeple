@@ -117,7 +117,7 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
     `arg` in a run started at `start` (ISO). Raises ValueError when `arg` is
     a version name this seat would not get, since its sampler differs; a
     `rules:` seat's base is checked the same way. An `X@C` seat is named as
-    X."""
+    X if X is that name's canonical spec (`lab.versions.name`), else not."""
     own, build = builds.split_build(arg)
     kind, _, args = own.partition(":")
     base = args.partition("@")[2] if kind == "rules" else ""
@@ -125,7 +125,7 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
         seat(f"{base}@{build}" if build else base, start)
     spec = resolve(arg)
     exact = exact_sampler(spec)
-    got = versions.name(builds.split_build(spec)[0], start, exact)
+    got = versions.name(spec, start, exact)
     if resolve(own) != own and got != own:
         if own.endswith("-exact") and not exact:
             raise ValueError(
