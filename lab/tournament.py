@@ -106,8 +106,8 @@ def seat(arg: str, start: str) -> tuple[str, str | None, bool]:
             )
         if got and got == f"{arg}-exact":
             raise ValueError(
-                f"{arg} names the old sampler; run it from a checkout of a commit"
-                f" before {versions.EXACT_COMMIT} (this code runs it as {got})"
+                f"{arg} names the old sampler; run it at the commit"
+                f" `python -m lab.versions {arg}` prints (this code runs it as {got})"
             )
         raise ValueError(f"{arg} is not a canonical version name; this seat is {got}")
     return spec, got, exact
