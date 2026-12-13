@@ -85,10 +85,10 @@ named by the sampler of C's wheel: `-exact` if it reports this code's
 server, add `--sync lab/builds`.
 
     python3 -m lab.builds prepare dc12b4f
-    uv run --no-project --python 3.14 \
+    uv run --no-project --python 3.14 --reinstall-package kahuna-rs \
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
       python -m lab.tournament nn4-search-20k-c2-mast0.25-nst4@dc12b4f \
-      nn4-search-20k-c2-mast0.25-nst4 --games 4 --log lab/selfplay/x.jsonl
+      nn4-search-20k-c2-mast0.25-nst4-exact --games 4 --log lab/selfplay/x.jsonl
 
 `--log` appends one JSON line per game (every action including chance
 outcomes, plus root visits and mean value per legal action at each searched
