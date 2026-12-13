@@ -80,15 +80,17 @@ _EMPTY = (0,) * _NUM_ISLANDS
 
 def resample_from_infostate(state: KahunaState, viewer: int, rng: random.Random) -> KahunaState:
     global _cached
-    if _cached is None or _cached[0] is not state.log or _cached[1] != viewer:
+    cached = _cached  # read once: another thread may replace it
+    if cached is None or cached[0] is not state.log or cached[1] != viewer:
         entries: list[_LogNode] = []
         node = state.log
         while node is not None:
             entries.append(node)
             node = node.parent
         entries.reverse()
-        _cached = (state.log, viewer, entries, _prepare(_compile(entries, viewer), 1.0))
-    _, _, entries, prepared = _cached
+        cached = (state.log, viewer, entries, _prepare(_compile(entries, viewer), 1.0))
+        _cached = cached
+    _, _, entries, prepared = cached
     draw_choices, discard_choices = _sample(prepared, rng)
     return _apply(entries, viewer, draw_choices, discard_choices)
 
@@ -324,7 +326,7 @@ def _predecessors(
         else:
             continue
         weight = table.get(previous, 0)
-        if weight:
+        if weight and count:
             options.append((ISLANDS[island], previous, weight * count))
     return options
 
