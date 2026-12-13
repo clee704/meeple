@@ -1,5 +1,5 @@
 //! Port of `meeple/games/kahuna/determinize.py`: sample a world from the
-//! exact posterior over those consistent with everything `viewer` observed.
+//! posterior over those consistent with everything `viewer` observed.
 //!
 //! The generative model: every chance draw takes a uniformly random card
 //! from the pile, every opponent face-down discard a uniformly random card
@@ -17,7 +17,10 @@
 //! 1. `compile` flattens the log into the viewer's card flow and filters
 //!    forward once (`Flow::new`): it keeps every reachable state's prefix
 //!    weight, normalized after each weighted op, and the table before each
-//!    decision op. Callers compile once per search root.
+//!    decision op. Callers compile once per search root. After each decision
+//!    op a table of more than `CAP` states is thinned (`thin`), so sampling
+//!    is exact while the tables fit and a deterministic particle
+//!    approximation beyond; real games stay well under the cap.
 //! 2. `Flow::sample` samples backward: a final state in proportion to its
 //!    weight, then op by op the predecessor in proportion to its forward
 //!    weight times the transition weight, which reads off each hidden
@@ -92,6 +95,37 @@ fn add(table: &mut Table, key: Key, weight: f64) {
     *table.entry(key).or_insert(0.0) += weight;
 }
 
+/// The most states a forward table keeps after a decision op.
+const CAP: usize = 4096;
+
+/// Deterministic systematic resampling down to at most `CAP` states: with
+/// step = total / CAP, the points (k + 1/2) * step, k < CAP, fall on the
+/// states' cumulative weights in key order, and each state hit keeps
+/// hits * step. The total stays the same and each kept weight is within one
+/// step of the original. A table within the cap is returned as is.
+fn thin(table: Table) -> Table {
+    if table.len() <= CAP {
+        return table;
+    }
+    let mut entries: Vec<(Key, f64)> = table.into_iter().collect();
+    entries.sort_unstable_by_key(|&(key, _)| key);
+    let total: f64 = entries.iter().map(|&(_, weight)| weight).sum();
+    let step = total / CAP as f64;
+    let mut kept = Table::with_capacity_and_hasher(CAP, Default::default());
+    let (mut cumulative, mut point) = (0.0, 0);
+    for (key, weight) in entries {
+        cumulative += weight;
+        let first = point;
+        while point < CAP && (point as f64 + 0.5) * step < cumulative {
+            point += 1;
+        }
+        if point > first {
+            kept.insert(key, (point - first) as f64 * step);
+        }
+    }
+    kept
+}
+
 /// The viewer's card flow, filtered forward.
 pub struct Flow {
     ops: Vec<Op>,
@@ -99,8 +133,9 @@ pub struct Flow {
     unknown: Vec<Counts>,
     /// The forward table before each decision op, in op order.
     before: Vec<Table>,
-    /// The final states and weights, sorted by key.
-    finals: Vec<(Key, f64)>,
+    /// The final states, sorted by key, and their cumulative weights.
+    finals: Vec<Key>,
+    cumulative: Vec<f64>,
 }
 
 fn spent_cards(action: u8) -> ([u8; 2], u8) {
@@ -278,16 +313,25 @@ impl Flow {
             }
             if matches!(op, Op::DrawHidden | Op::DiscardHidden(_)) {
                 before.push(table);
+                next = thin(next);
             }
             table = next;
         }
         let mut finals: Vec<(Key, f64)> = table.into_iter().collect();
         finals.sort_unstable_by_key(|&(key, _)| key);
+        let cumulative = finals
+            .iter()
+            .scan(0.0, |sum, &(_, weight)| {
+                *sum += weight;
+                Some(*sum)
+            })
+            .collect();
         Flow {
             ops,
             unknown: unknown_before,
             before,
-            finals,
+            finals: finals.into_iter().map(|(key, _)| key).collect(),
+            cumulative,
         }
     }
 
@@ -339,8 +383,10 @@ impl Flow {
 
     /// Backward sampling; None if no world is consistent with the log.
     fn sample(&self, rng: &mut Rng) -> Option<Choices> {
-        let weights: Vec<f64> = self.finals.iter().map(|&(_, w)| w).collect();
-        let mut key = self.finals[pick(&weights, rng)?].0;
+        let total = *self.cumulative.last()?;
+        let threshold = rng.random() * total;
+        let index = self.cumulative.partition_point(|&sum| sum <= threshold);
+        let mut key = self.finals[index.min(self.finals.len() - 1)];
         let mut decision = self.before.len();
         let (mut draws, mut discards) = (Vec::new(), Vec::new());
         for position in (0..self.ops.len()).rev() {
@@ -548,10 +594,20 @@ mod tests {
             }
         }
         let mut out = Posterior::new();
-        let total: f64 = flow.finals.iter().map(|&(_, w)| w).sum();
-        for &(key, weight) in &flow.finals {
+        let total = flow.cumulative.last().unwrap();
+        let mut previous = 0.0;
+        for (&key, &sum) in flow.finals.iter().zip(&flow.cumulative) {
             let (n, d) = (flow.ops.len(), flow.before.len());
-            walk(flow, n, d, key, weight / total, &mut Vec::new(), &mut out);
+            walk(
+                flow,
+                n,
+                d,
+                key,
+                (sum - previous) / total,
+                &mut Vec::new(),
+                &mut out,
+            );
+            previous = sum;
         }
         out
     }
@@ -633,7 +689,29 @@ mod tests {
                 .filter(|(choices, _)| choices[0] == island)
                 .map(|(_, &p)| p)
                 .sum();
-            assert!((marginal - 1.0 / 18.0).abs() < 1e-12, "{island}: {marginal}");
+            assert!(
+                (marginal - 1.0 / 18.0).abs() < 1e-12,
+                "{island}: {marginal}"
+            );
+        }
+    }
+
+    #[test]
+    fn thinning_keeps_the_total_within_a_step_per_state() {
+        // Mostly small weights, plus one heavy state that takes many points.
+        let mut table = Table::default();
+        for key in 0..3 * CAP as Key {
+            table.insert(key, (key % 7 + 1) as f64);
+        }
+        table.insert(5, 20_000.0);
+        let total: f64 = table.values().sum();
+        let step = total / CAP as f64;
+        let kept = thin(table.clone());
+        assert!(kept.len() <= CAP);
+        assert!((kept.values().sum::<f64>() - total).abs() < 1e-9 * total);
+        for (key, weight) in &table {
+            let diff = (kept.get(key).copied().unwrap_or(0.0) - weight).abs();
+            assert!(diff <= step * (1.0 + 1e-9), "{key}: {diff} > {step}");
         }
     }
 }
