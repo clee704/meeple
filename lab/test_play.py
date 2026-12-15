@@ -13,7 +13,7 @@ from unittest import mock
 try:
     from fastapi.testclient import TestClient
 
-    from lab.play import DEFAULT_AGENTS, BotStore, _play_bots
+    from lab.play import DEFAULT_AGENTS, BotStore, _play_bots, main
     from lab.tournament import SAMPLER, seat
     from meeple.web.app import create_app
 except ImportError as e:  # fastapi/uvicorn/httpx are not lab requirements
@@ -28,6 +28,16 @@ class DefaultAgentsTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"kahuna_rs": exact}):
             for agent in DEFAULT_AGENTS:
                 self.assertEqual(seat(agent, "2026-12-12T12:00:00")[1], agent)
+
+
+class BuildSeatTest(unittest.TestCase):
+    def test_build_seats_are_refused(self):
+        argv = ["lab.play", "--agent", "greedy@dc12b4f"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            self.assertRaisesRegex(SystemExit, "plays only in lab.tournament"),
+        ):
+            main()
 
 
 class OpponentTest(unittest.TestCase):

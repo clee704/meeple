@@ -23,6 +23,8 @@ import re
 import sys
 from pathlib import Path
 
+from lab.builds import split_build
+
 # `RSAgent` defaults (lab/rs_agent.py), in the order options appear in names,
 # with their name tags.
 DEFAULTS = {
@@ -137,12 +139,23 @@ def _net_tag(path: str | None, start: str) -> str | None:
     return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), None)
 
 
-def name(spec: str, start: str, exact: bool = False) -> str | None:
-    """Short name for `spec` from a run started at `start` (ISO) by code with the
-    exact sampler if `exact`, or None if not rated."""
-    if spec in ("greedy", "random"):
-        return spec
-    kind, _, args = spec.partition(":")
+def name(agent: str, start: str, exact: bool = False) -> str | None:
+    """Short name for spec `agent` from a run started at `start` (ISO) by code
+    with the exact sampler if `exact`, or None if not rated. An `X@C` seat
+    (`lab.builds`) gets the name of X only if X is that name's canonical spec:
+    C's build fills in omitted settings with its own defaults and files, which
+    `start` does not date."""
+    inner, build = split_build(agent)
+    if build is not None:
+        got = name(inner, start, exact)
+        try:
+            canonical = None if got is None else spec(got)
+        except ValueError:  # c=0.00001 names as c1e-05, which does not parse back
+            canonical = None
+        return got if canonical == inner else None
+    if agent in ("greedy", "random"):
+        return agent
+    kind, _, args = agent.partition(":")
     if kind != "rs":
         return None
     opts = {k: _num(v) for k, v in (item.split("=") for item in filter(None, args.split(",")))}
@@ -234,9 +247,10 @@ def main():
         print(f"""{version}
   spec:   {s}
   commit: {c} ({runs})
-  pair:   two names play each other in one tournament only when both end in
-          -exact or neither does (cheat names fit either); play such a pair at
-          the newer one's commit
+  pair:   two names play each other in one checkout only when both end in
+          -exact or neither does (cheat names fit either), at the newer one's
+          commit; otherwise build this one (`python3 -m lab.builds prepare {c}`)
+          and pass '{version}@{c}' to a checkout that runs the other
   run:
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs

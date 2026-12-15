@@ -3,7 +3,8 @@
     uv run --no-project --python 3.14 --with numpy python -m lab.elo [--specs]
 
 Names come from `lab.versions.name()` at each run's start time (`when - wall_sec`)
-and each seat's `a_exact`/`b_exact` flag;
+and each seat's `a_exact`/`b_exact` flag, for an `X@C` seat (`lab/builds.py`)
+the name of X if X is that name's canonical spec;
 unnamed agents (time budgets, nets not in `NETS`, `ismcts:`, `rules:`, `llm:`)
 are skipped.
 

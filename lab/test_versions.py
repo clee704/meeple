@@ -70,6 +70,17 @@ class NameTest(unittest.TestCase):
         for s in ("rs:iterations=100000,seconds=0.25", "ismcts:iterations=200", "rules:keep2"):
             self.assertIsNone(name(s, NOW), s)
 
+    def test_build_seat_named_by_canonical_spec_only(self):
+        # A build fills in omitted settings with its own defaults and files.
+        self.assertEqual(name(spec("nn2-search-20k-c2") + "@dc12b4f", NOW), "nn2-search-20k-c2")
+        self.assertEqual(name("greedy@dc12b4f", NOW), "greedy")
+        for raw in (
+            "rs:iterations=20,leaf=nn@c53c9dc",
+            "rs:iterations=1000@dc12b4f",
+            "rs:iterations=8,c=0.00001,leaf=fit@dc12b4f",  # named c1e-05, which does not parse
+        ):
+            self.assertIsNone(name(raw, NOW), raw)
+
 
 class SpecTest(unittest.TestCase):
     def test_examples(self):

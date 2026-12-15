@@ -113,6 +113,22 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(set(specs), {"fit-2k-c1-exact", "fit-2k-c1", "greedy"})
         self.assertEqual(len(pairs), 2)
 
+    def test_build_seat_pools_under_its_name(self):
+        # An `X@C` seat from an old build, X a canonical spec, is named as X
+        # without `-exact`.
+        s = "rs:iterations=2000,c=1.0,leaf=fit"
+        row = {"games": 2, "wins": 1, "draws": 0, "when": "2026-12-12T16:00:00", "wall_sec": 60}
+        rows = [
+            row | {"a": s, "b": "greedy"},
+            row | {"a": s + "@dc12b4f", "b": s, "a_exact": False, "b_exact": True},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.jsonl"
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            pairs, _ = load([path])
+        old = "fit-2k-c1"
+        self.assertEqual(pairs, {(old, "greedy"): [2, 1.0], (old, old + "-exact"): [2, 1.0]})
+
 
 if __name__ == "__main__":
     unittest.main()

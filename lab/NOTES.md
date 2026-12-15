@@ -53,10 +53,11 @@ that commit. Seats that sample worlds exactly (from `EXACT_COMMIT` in
 loaded wheel's `SAMPLER`) have names ending in `-exact`, e.g.
 `nn2-search-20k-c2-exact`; a sampling name without it means the old
 sampler and runs only at commits before 0af4e09. `lab.tournament` runs
-`rs:` seats only on a wheel that reports this code's `SAMPLER` (wheels from
-0af4e09 up to 4138cbb sample exactly without reporting it) and rejects a
-name whose sampler the seat lacks, so two names play each other only when
-both are on the same side of the change (`cheat` names fit either). Rate
+in-process `rs:` seats only on a wheel that reports this code's `SAMPLER`
+(wheels from 0af4e09 up to 4138cbb sample exactly without reporting it) and
+rejects a name whose sampler the seat lacks, so two names play each other in
+one checkout only when both are on the same side of the change (`cheat`
+names fit either); builds of older commits (below) play across it. Rate
 every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
 see "Elo" under Results):
 
@@ -70,6 +71,28 @@ agents need the Linux wheel, synced because `wheels/` is gitignored):
       --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl \
       python -m lab.tournament A B --games 200 --workers 12 --seed N \
       --log lab/selfplay/NAME.jsonl
+
+To play a version from an older commit C against today's code (e.g. the old
+sampler against the exact one), build C once into the gitignored
+`lab/builds/C/` (its tree and its Mac and Linux wheels) and append `@C` to a
+name or spec. That side runs from C's sources and wheel in a subprocess and is
+named by the sampler of C's wheel: `-exact` if it reports this code's
+`SAMPLER`, the old sampler's name if it reports no marker. So
+`nn4-search-20k-c2-mast0.25-nst4@dc12b4f` is rated as
+`nn4-search-20k-c2-mast0.25-nst4`. A spec gets a name only if it is that
+name's canonical spec (`python -m lab.versions NAME` prints it), since C's
+build fills in omitted settings with C's defaults and files: so
+`rs:iterations=200@C` plays unrated. `prepare` refuses commits that contain
+0af4e09 but not fad95a6, whose wheels sample exactly without reporting
+`SAMPLER`, and fails when the Mac wheel it built does not import, as 3b8cd13's
+does not. A build stops at the first action C's engine rejects. Build seats
+play only in `lab.tournament`. On the server, add `--sync lab/builds`.
+
+    python3 -m lab.builds prepare dc12b4f
+    uv run --no-project --python 3.14 --reinstall-package kahuna-rs \
+      --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
+      python -m lab.tournament nn4-search-20k-c2-mast0.25-nst4@dc12b4f \
+      nn4-search-20k-c2-mast0.25-nst4-exact --games 4 --log lab/selfplay/x.jsonl
 
 `--log` appends one JSON line per game (every action including chance
 outcomes, plus root visits and mean value per legal action at each searched
@@ -489,9 +512,9 @@ samples, averages its mean with the move's own. Same settings as above:
 - Island keys make no difference. NST gains about +23 Elo at 3% more time
   per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
   The two gains do not add up.
-- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the play page's default
-  opponent. It ties `nn4-search-20k-c2-nst4` (2661) as the strongest agent;
-  the two have not played each other.
+- `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
+  `nn4-search-20k-c2-nst4` (2661) as the strongest agent; the two have not
+  played each other. Its `-exact` twin is the play page's default opponent.
 
 ### Elo
 
@@ -507,12 +530,13 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
-| nn4-search-20k-c2-mast0.25-nst4 | 2655 | 103 |
+| nn4-search-20k-c2-mast0.25-nst4 | 2656 | 103 |
 | nn4-search-20k-c2-mast0.25 | 2654 | 107 |
+| nn4-search-20k-c2-mast0.25-nst4-exact | 2648 | 105 |
 | nn4-search-20k-c2 | 2638 | 104 |
 | nn3-search-20k-c2 | 2628 | 104 |
 | nn4-search-256-20k-c2 | 2626 | 107 |
-| nn2-search-20k-c2 | 2596 | 103 |
+| nn2-search-20k-c2 | 2594 | 103 |
 | nn1-20k-c2 | 2551 | 104 |
 | fit-20k-c2 | 2457 | 103 |
 | fit-2k-c1 | 2371 | 99 |
@@ -541,10 +565,32 @@ and 1.1 less against `nn1-20k-c2`. Neither is significant. A net that gains
 more against its parent than against older nets would look like this, but
 these games cannot tell that from chance. The ratings above include them.
 `lab.elo` prints its fit check after the table: on all games, a chi-squared
-of 9.0 on 10 degrees of freedom, with no pair flagged. The degrees of
-freedom count the cycles of played pairs, the only places where games can
-contradict the ratings. The largest standardized residual, 1.9, is the nn2
-match's; `lab.elo` lists only pairs above 2.
+of 9.5 on 11 degrees of freedom. The degrees of freedom count the cycles of
+played pairs, the only places where games can contradict the ratings.
+`lab.elo` lists the pairs whose standardized residual exceeds 2; the only
+one is the nn2 match above, at 2.02 (1.9 before the exact sampler's games
+below added a cycle through it).
+
+### Exact sampler
+
+The exact sampler (#32) played the old one on 2026-12-13 through build seats
+(`@dc12b4f`), on the server with seeds 351 and 352 (logs
+`lab/selfplay/xb-*.jsonl`). The old side ran from the build of dc12b4f;
+results name 516d4d3, whose play code matches the commit that ran them.
+Squash merges keep 516d4d3 and `EXACT_COMMIT` (fad95a6) off master; they
+stay fetchable only through the `feat/kahuna-cross-build` and
+`fix/kahuna-exact-determinization` branches, so keep both.
+
+| Match | Games | Score of the first | 95% |
+|---|---:|---:|---|
+| `nn4-search-20k-c2-mast0.25-nst4` (old) vs its `-exact` twin | 800 | 0.518 | 0.483-0.553 |
+| `nn4-search-20k-c2-mast0.25-nst4-exact` vs `nn2-search-20k-c2` (old) | 400 | 0.590 | 0.541-0.637 |
+
+The direct match puts the exact sampler 13 Elo below the old one (-37 to
++12), and against `nn2-search-20k-c2` it scored 0.590 where the old agent
+scored 0.546 ("Elo"); neither difference is significant. The fit rates the
+exact agent 2648 against the old one's 2656. At 20,000 iterations, the old
+sampler's bias costs no measurable strength.
 
 ### Time scaling
 
@@ -634,7 +680,9 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree. The sampler draws the
+   the opponent's view for the opponent's tree (#37: every sampled world
+   holds the root player's real hand, so the search's opponent plays as if
+   it sees that hand). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
@@ -646,10 +694,8 @@ play may have no simple rule.
    (0.09 s, 88 MiB, release build); one with six reaches 1,122,576, thins
    once, and gives the opponent's last blind draw a 12.6% chance of being
    ALOA against the exact 2/13 (15.4%). The old cap of 4,096 states was
-   exceeded in 1 of 800 self-play positions measured. Measuring the exact sampler against the old one
-   needs old and new builds in one match, which the cross-build seats of
-   the next PR provide; plain `lab.tournament` rejects that pair in
-   either build.
+   exceeded in 1 of 800 self-play positions measured. Against the old
+   sampler it showed no measurable change in strength ("Exact sampler").
    - Next for the sampler, in its own PR: a lumped filter. Islands that no
      op has mentioned yet are interchangeable, so the filter can count how
      many of them have each (hand, hidden) pattern instead of listing every
@@ -664,6 +710,22 @@ play may have no simple rule.
      2,000-iteration move, while resampling every position of 400 logged
      games with `nn4-search-20k-c2-mast0.25-nst4` on one side (43,708
      positions) peaks at 22 MiB and takes at most 1 ms.
+   - Then, after the policy net (step 6): weight worlds by the opponent's
+     past moves. The sampler takes every opponent move as given: a play
+     only shows that its cards were in hand, and a face-down discard is a
+     uniformly random card from the hand. The single tree treats the
+     opponent's future face-down discards the same way: their masked key
+     drops a random card (`select` in `lab/kahuna_rs/src/search.rs`); only
+     `mo=1` searches which card to drop. A real player keeps a card they
+     just took to contest an island and sheds one they can no longer play.
+     Plan: draw a batch of worlds from the exact sampler, weight each by
+     the policy net's probability of the opponent's past moves in it, and
+     resample. Soften the net and mix it with uniform so that a move it
+     dislikes cannot rule out the true world. The filter, lumped or not,
+     stays as it is. The cheat diagnostic (0.627) bounds the gain; one
+     match against the unweighted sampler measures it. In the 1,200 games
+     of "Exact sampler", 43% had at least one face-down discard, about 1.1
+     per game for both players together.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
@@ -676,7 +738,8 @@ play may have no simple rule.
    prior can be trained from them on the Mac. Use it first as a prior in
    selection (PUCT-style progressive bias, step 4), where it costs one
    forward pass per expanded node; rollouts take too many steps for a net
-   per move.
+   per move. Its second use is the opponent model that weights sampled
+   worlds (step 3).
 7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
@@ -698,7 +761,7 @@ hands (`cheat=1`) do not make more search pay off. The value net leaf
 (`rs:iterations=20000,c=2.0,leaf=nn`, `lab/nn/leaf.bin`) beats it 0.615
 over 400 games at about 0.11 s per move. Round 2 retrained the net on
 search values from its own self-play; that version, `nn2-search-20k-c2`
-(Elo 2596), beats v1 0.562 over 800 games. Round 3 repeated it:
+(Elo 2594), beats v1 0.562 over 800 games. Round 3 repeated it:
 `nn3-search-20k-c2` (Elo 2628) beats v2 0.558 over 800 games. Agents are
 named and rated by Elo (`lab/versions.py`, `lab/elo.py`), and the play
 page's lobby offers several of them with their Elo. 3858b25 fixed the
@@ -706,11 +769,10 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 (`nn4-search-20k-c2`, Elo 2638, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
-gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) ties
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
 `nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. The sampler
 now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
-`nn4-search-20k-c2-mast0.25-nst4-exact`. Next action: measure the exact
-sampler against `nn4-search-20k-c2-mast0.25-nst4` with the cross-build
-seats of the next PR (step 3), then a policy prior trained on the logged
-root visits (step 6).
+`nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
+strongly as the old sampler's agent ("Exact sampler"). Next action: a policy
+prior trained on the logged root visits (step 6).
