@@ -680,7 +680,9 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree. The sampler draws the
+   the opponent's view for the opponent's tree (#37: every sampled world
+   holds the root player's real hand, so the search's opponent plays as if
+   it sees that hand). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
