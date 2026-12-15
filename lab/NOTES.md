@@ -577,6 +577,9 @@ The exact sampler (#32) played the old one on 2026-12-13 through build seats
 (`@dc12b4f`), on the server with seeds 351 and 352 (logs
 `lab/selfplay/xb-*.jsonl`). The old side ran from the build of dc12b4f;
 results name 516d4d3, whose play code matches the commit that ran them.
+Squash merges keep 516d4d3 and `EXACT_COMMIT` (fad95a6) off master; they
+stay fetchable only through the `feat/kahuna-cross-build` and
+`fix/kahuna-exact-determinization` branches, so keep both.
 
 | Match | Games | Score of the first | 95% |
 |---|---:|---:|---|
@@ -705,6 +708,22 @@ play may have no simple rule.
      2,000-iteration move, while resampling every position of 400 logged
      games with `nn4-search-20k-c2-mast0.25-nst4` on one side (43,708
      positions) peaks at 22 MiB and takes at most 1 ms.
+   - Then, after the policy net (step 6): weight worlds by the opponent's
+     past moves. The sampler takes every opponent move as given: a play
+     only shows that its cards were in hand, and a face-down discard is a
+     uniformly random card from the hand. The single tree treats the
+     opponent's future face-down discards the same way: their masked key
+     drops a random card (`select` in `lab/kahuna_rs/src/search.rs`); only
+     `mo=1` searches which card to drop. A real player keeps a card they
+     just took to contest an island and sheds one they can no longer play.
+     Plan: draw a batch of worlds from the exact sampler, weight each by
+     the policy net's probability of the opponent's past moves in it, and
+     resample. Soften the net and mix it with uniform so that a move it
+     dislikes cannot rule out the true world. The filter, lumped or not,
+     stays as it is. The cheat diagnostic (0.627) bounds the gain; one
+     match against the unweighted sampler measures it. In the 1,200 games
+     of "Exact sampler", 43% had at least one face-down discard, about 1.1
+     per game for both players together.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
@@ -717,7 +736,8 @@ play may have no simple rule.
    prior can be trained from them on the Mac. Use it first as a prior in
    selection (PUCT-style progressive bias, step 4), where it costs one
    forward pass per expanded node; rollouts take too many steps for a net
-   per move.
+   per move. Its second use is the opponent model that weights sampled
+   worlds (step 3).
 7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
