@@ -7,10 +7,15 @@
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
 in `NETS` (`nn1`, `nn1-64`, `nn2-search`); a spec with any other net file
-gets no name. Defaults are those of `RSAgent` when the run started. Time
-budgets (`seconds=`), `ismcts:`, `rules:` and `llm:` specs get no name.
-`spec(name)` is the inverse, with every setting explicit, and `commit(name)`
-the first commit that runs it.
+gets no name. Defaults are those of `RSAgent` when the run started. An
+`rs:` seat that samples exactly (from `EXACT_COMMIT` on, by its kahuna_rs
+wheel's `SAMPLER`) gets `-exact` unless its spec skips sampling
+(`cheat`), so older names keep meaning the old sampler, and `lab.tournament`
+rejects a name whose sampler its seat lacks. Time budgets (`seconds=`),
+`rules:` and `llm:` specs get no name, nor do `ismcts:` specs, a retired
+Python agent that old result rows still contain. `spec(name)` is the
+inverse, with every setting explicit, and `commit(name)` the first commit
+that runs it.
 """
 
 import os
@@ -44,6 +49,19 @@ FLAGS = {"mo", "cheat", "mast_island"}
 # Commit e5d8a59 (14:55:22) changed the default leaf from heuristic to fit; the
 # run started at 14:55:01 already used fit (lab/NOTES.md, phase 3 table).
 FIT_DEFAULT_SINCE = "2026-12-11T14:55:00"
+# `rs:` seats run the exact sampler from 0af4e09 on, under the old names at
+# 0af4e09 itself. 57531e2 through 4f78409 name a run `-exact` by its start
+# time (`EXACT_SINCE`, 0af4e09's commit time) whatever its build samples;
+# a3bea6d onward names by the code's flag and records it in
+# `a_exact`/`b_exact`. 9122fde has the current sampler (cap 1 << 20), but
+# its wheel reports only `EXACT_SAMPLER`, like the interim wheels capped at
+# 4,096 states, so `lab.tournament` rejects it, as it rejects a wheel with
+# neither (0af4e09 up to 4138cbb sample exactly without reporting it).
+# EXACT_COMMIT, fad95a6, is the first commit whose wheel reports the current
+# sampler (`SAMPLER` 1).
+# A name without `-exact` means the old sampler, which runs at commits
+# before 0af4e09.
+EXACT_COMMIT = "fad95a6"
 # What `lab/nn/leaf.bin` held, by commit time. Add an entry whenever leaf.bin
 # changes; runs should pass `nn=` explicitly so they do not depend on this table.
 LEAF_BIN = [
@@ -67,6 +85,7 @@ COMMITS = [
     "53901f5",
     "5921182",
     "a0e7e6d",
+    "fad95a6",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -118,8 +137,9 @@ def _net_tag(path: str | None, start: str) -> str | None:
     return next((tag for tag, (file, _) in NETS.items() if rel == f"lab/nn/{file}"), None)
 
 
-def name(spec: str, start: str) -> str | None:
-    """Short name for `spec` from a run started at `start` (ISO), or None if not rated."""
+def name(spec: str, start: str, exact: bool = False) -> str | None:
+    """Short name for `spec` from a run started at `start` (ISO) by code with the
+    exact sampler if `exact`, or None if not rated."""
     if spec in ("greedy", "random"):
         return spec
     kind, _, args = spec.partition(":")
@@ -139,12 +159,14 @@ def name(spec: str, start: str) -> str | None:
     for k in [k for k in DEFAULTS if k in opts] + sorted(set(opts) - set(DEFAULTS)):
         if opts[k] != DEFAULTS.get(k):
             parts.append(TAGS.get(k, k) + ("" if k in FLAGS else _fmt(opts[k])))
+    if exact and not opts.get("cheat"):  # `cheat` searches the true state
+        parts.append("exact")
     return "-".join(parts)
 
 
 def _parse(version: str) -> tuple[str, int, float, dict]:
     """Leaf tag, iterations, c and non-default options of a version name."""
-    tokens = version.split("-")
+    tokens = version.removesuffix("-exact").split("-")
     at = next((i for i in range(2, len(tokens)) if re.fullmatch(r"c[\d.]+", tokens[i])), None)
     if at is None:
         raise ValueError(f"not a version name: {version!r}")
@@ -164,6 +186,8 @@ def _parse(version: str) -> tuple[str, int, float, dict]:
         if tag is None or token == tag:
             raise ValueError(f"unknown option {token!r} in {version!r}")
         opts[tags[tag]] = _num(token[len(tag) :])
+    if opts.get("cheat") and version.endswith("-exact"):
+        raise ValueError(f"cheat never samples, so {version!r} takes no -exact")
     return leaf, int(m[1]) * (1000 if m[2] else 1), float(tokens[at][1:]), opts
 
 
@@ -186,6 +210,8 @@ def commit(version: str) -> str:
     leaf, _, _, opts = _parse(version)
     need = [NETS[leaf][1] if leaf in NETS else LEAF_COMMITS[leaf]]
     need += [OPTION_COMMITS.get(k, COMMITS[0]) for k in opts]
+    if version.endswith("-exact"):
+        need.append(EXACT_COMMIT)
     return max(need, key=COMMITS.index)
 
 
@@ -196,16 +222,29 @@ def main():
             print(f"{version}\n  run:    python3 -m lab.tournament {version} greedy --games 100\n")
             continue
         s, c = spec(version), commit(version)
+        if _parse(version)[3].get("cheat"):
+            runs = "later commits also run it, on either side of the sampler change"
+        elif version.endswith("-exact"):
+            runs = f"later commits also run it: a name with -exact runs from {EXACT_COMMIT} on"
+        else:
+            runs = (
+                "a sampling name without -exact means the old sampler, which rs seats run"
+                " at commits before 0af4e09; this is one"
+            )
         print(f"""{version}
   spec:   {s}
-  commit: {c} (any later commit also runs it; play two versions at the newer one's)
+  commit: {c} ({runs})
+  pair:   two names play each other in one tournament only when both end in
+          -exact or neither does (cheat names fit either); play such a pair at
+          the newer one's commit
   run:
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs
     export PATH=$HOME/.cargo/bin:$PATH
     uvx maturin build --release -o wheels -- -C link-arg=-Wl,-fixup_chains
     cd ../..
-    uv run --no-project --python 3.14 --with {MAC_WHEEL} \\
+    uv run --no-project --python 3.14 --reinstall-package kahuna-rs \\
+        --with {MAC_WHEEL} \\
         python -m lab.tournament '{s}' greedy --games 100
   The result line lands in the worktree's lab/results/; copy it back.
 """)

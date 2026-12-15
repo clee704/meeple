@@ -5,17 +5,29 @@ uv run --no-project --python 3.14 --with fastapi --with uvicorn --with httpx \\
 """
 
 import asyncio
+import sys
+import types
 import unittest
+from unittest import mock
 
 try:
     from fastapi.testclient import TestClient
 
-    from lab.play import BotStore, _play_bots
+    from lab.play import DEFAULT_AGENTS, BotStore, _play_bots
+    from lab.tournament import SAMPLER, seat
     from meeple.web.app import create_app
 except ImportError as e:  # fastapi/uvicorn/httpx are not lab requirements
     raise unittest.SkipTest(str(e)) from None
 
 import meeple.games  # noqa: F401  registers Kahuna
+
+
+class DefaultAgentsTest(unittest.TestCase):
+    def test_names_fit_an_exact_wheel(self):
+        exact = types.SimpleNamespace(EXACT_SAMPLER=True, SAMPLER=SAMPLER)
+        with mock.patch.dict(sys.modules, {"kahuna_rs": exact}):
+            for agent in DEFAULT_AGENTS:
+                self.assertEqual(seat(agent, "2026-12-12T12:00:00")[1], agent)
 
 
 class OpponentTest(unittest.TestCase):

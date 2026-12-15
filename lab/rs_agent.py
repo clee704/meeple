@@ -1,8 +1,29 @@
-"""`ISMCTSAgent` (single tree) run by the Rust port in `lab/kahuna_rs/`.
+"""SO-ISMCTS for Kahuna, run by the Rust crate in `lab/kahuna_rs/`.
 
-Python passes the full action history; Rust replays it with its own engine
-and searches. Same parameters and defaults as `ISMCTSAgent` without
-`trees`/`parallel`, plus `mo`: true (or 1, as `lab.tournament` passes it)
+Single-observer ISMCTS (Cowling et al. 2012): one tree per decision, shared
+across determinizations. Every edge is keyed by what the root player
+observes of the action, so the opponent's face-down discards and blind draws
+collapse into one child each. Decision nodes use UCB1 with availability
+counts (subset-armed bandit); chance nodes sample from the determinized pile.
+Python passes the full action history; Rust replays it with its own engine,
+samples hidden cards (`kahuna_rs.resample`) and searches.
+
+`iterations` (and optionally `seconds`, whichever ends first) bound each
+decision. `c` is the UCB1 exploration constant. `rollout` is "random" (to
+terminal) or "trunc" (`rollout_plies` random plies, stopping early at a
+scoring, then tanh(evaluate / eval_scale)). `margin_weight` adds a small
+score-difference tiebreak to terminal rewards. `resample_every` > 1 reuses
+each determinization for that many iterations (determinizing costs about as
+much as a full random rollout). `mast_eps` > 0 makes rollout plies pick the
+legal action with the best average reward so far in this search (MAST, per
+player and action id) with probability 1 - mast_eps, and a uniform random
+one otherwise. `leaf` "fit" replaces the truncated rollout's evaluate with
+lab/value.py's fitted win probability p, as 2p - 1; "heuristic" keeps
+evaluate. Defaults are the strongest settings measured (lab/NOTES.md): at
+2,000 iterations c=1.0 beats 0.7 (0.56 over 600 games), which beats 0.4,
+and leaf "fit" beats "heuristic" (0.72 over 180 games).
+
+`mo`: true (or 1, as `lab.tournament` passes it)
 searches with one tree per player, keyed by that player's observations
 (multiple-observer ISMCTS), instead of one tree keyed by the root player's,
 and `cheat`: true (or 1) searches the true state, both hands included, with
@@ -24,9 +45,7 @@ from pathlib import Path
 import kahuna_rs
 
 from lab import _env  # noqa: F401  (sys.path + torch stub)
-from lab.ismcts import Node, _player_key
 from meeple.ai.base import Agent
-from meeple.framework.game import CHANCE
 from meeple.games.kahuna.engine import KahunaState
 
 _WEIGHTS = Path(__file__).with_name("value_weights.json")
@@ -100,7 +119,9 @@ class RSAgent(Agent):
             nn_sizes=nn_sizes,
             nn_weights=nn_weights,
         )
-        self.last_root: Node | None = None
+        # Each searched root action's (visits, summed reward); None after a
+        # forced move.
+        self.last_stats: dict[int, tuple[int, float]] | None = None
         self.last_iterations = 0
         # The chosen root action's mean reward as a win rate for the mover,
         # (mean + 1) / 2 with draws at 0.5; None after a forced move, and
@@ -110,22 +131,17 @@ class RSAgent(Agent):
 
     def select_action(self, state: KahunaState, rng) -> int:
         # Reset so a forced move does not leave the previous decision's
-        # root for the tournament log.
-        self.last_root = None
+        # stats for the tournament log.
+        self.last_stats = None
         self.last_value = None
         legal = state.legal_actions()
         if len(legal) == 1:
             return legal[0]
-        me = state.current_player()
         action, self.last_iterations, stats = self._searcher.search(
             history(state), rng.getrandbits(64)
         )
-        # The root's player children, in `ISMCTSAgent.last_root`'s shape.
-        root = Node(CHANCE)
-        for a, visits, reward in stats:
-            child = root.children[_player_key(me, a, me)] = Node(me)
-            child.visits, child.reward = visits, reward
-            if a == action and visits and self._win_rate_rewards:
-                self.last_value = (reward / visits + 1) / 2
-        self.last_root = root
+        self.last_stats = {a: (visits, reward) for a, visits, reward in stats}
+        visits, reward = self.last_stats.get(action, (0, 0.0))
+        if visits and self._win_rate_rewards:
+            self.last_value = (reward / visits + 1) / 2
         return action

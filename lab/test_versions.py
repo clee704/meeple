@@ -8,7 +8,7 @@ import io
 import unittest
 from unittest import mock
 
-from lab.versions import commit, main, name, spec
+from lab.versions import EXACT_COMMIT, commit, main, name, spec
 
 NOW = "2026-12-12T10:00:00"
 
@@ -44,6 +44,13 @@ class NameTest(unittest.TestCase):
     def test_heuristic_default_before_fit(self):
         self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:50:00"), "heur-2k-c1")
         self.assertEqual(name("rs:iterations=2000", "2026-12-11T14:55:01"), "fit-2k-c1")
+
+    def test_exact_sampler_by_flag(self):
+        s = spec("nn4-search-20k-c2-mast0.25-nst4")
+        self.assertEqual(name(s, NOW), "nn4-search-20k-c2-mast0.25-nst4")
+        self.assertEqual(name(s, NOW, exact=True), "nn4-search-20k-c2-mast0.25-nst4-exact")
+        # `cheat` searches the true state and never samples.
+        self.assertEqual(name("rs:iterations=2000,cheat=1", NOW, exact=True), "fit-2k-c1-cheat")
 
     def test_leaf_bin_eras(self):
         s = "rs:iterations=20000,c=2.0,leaf=nn"
@@ -94,11 +101,21 @@ class SpecTest(unittest.TestCase):
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
+            if "cheat" not in n:  # never samples, so never `-exact`
+                self.assertEqual(spec(n + "-exact"), spec(n))
+                self.assertEqual(name(spec(n + "-exact"), NOW, exact=True), n + "-exact")
 
     def test_bad_names(self):
         for n in ("nn9-20k-c2", "fit-2k", "fit-2k-c1-bogus3", "fit-x-c1"):
             with self.assertRaises(ValueError, msg=n):
                 spec(n)
+
+    def test_cheat_takes_no_exact(self):
+        version = "fit-2k-c1-cheat-exact"
+        with mock.patch("sys.argv", ["versions", version]):
+            for refuse in (spec, commit, lambda _: main()):
+                with self.subTest(refuse=refuse):
+                    self.assertRaisesRegex(ValueError, "never samples", refuse, version)
 
     def test_commit(self):
         cases = {
@@ -113,6 +130,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-island": "a0e7e6d",
             "heur-2k-c1-nst4": "a0e7e6d",
             "fit-2k-c1-mo-island-nst2": "a0e7e6d",
+            "nn4-search-20k-c2-island-exact": "fad95a6",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)
@@ -127,6 +145,22 @@ class MainTest(unittest.TestCase):
         ):
             main()
         self.assertIn("lab.tournament random greedy", out.getvalue())
+
+    def test_sampler_side(self):
+        cases = {
+            "fit-2k-c1": "means the old sampler, which rs seats run at commits before 0af4e09",
+            "fit-2k-c1-exact": f"runs from {EXACT_COMMIT} on",
+            "fit-2k-c1-cheat": "on either side of the sampler change",
+        }
+        for version, text in cases.items():
+            out = io.StringIO()
+            with (
+                self.subTest(version=version),
+                mock.patch("sys.argv", ["versions", version]),
+                contextlib.redirect_stdout(out),
+            ):
+                main()
+                self.assertIn(text, out.getvalue())
 
 
 if __name__ == "__main__":

@@ -7,18 +7,24 @@ lab, it speeds up Kahuna state copies and bridge counting
 AI opponents in the lobby (`meeple/web/`, `frontend/`). Lab code uses the
 standard library plus the Rust extension (`rs:` agents), numpy (leaf fits, Elo, net
 data), torch (net training) and the web app's dependencies (`lab.play`).
+The Python ISMCTS (`lab/ismcts.py`) and the Python hidden-card sampler
+(`meeple/games/kahuna/determinize.py`) were removed in favor of the Rust
+port, so older tables that list `ismcts` describe that removed agent.
 
 ## Running
 
 All commands from the repo root, with any Python 3.11+ (developed on
 `/opt/homebrew/bin/python3` 3.14, no torch). `lab/_env.py` puts the repo root
-on `sys.path` and stubs `torch` if it is missing.
+on `sys.path` and stubs `torch` if it is missing. `rs:` specs need the
+kahuna_rs wheel (`lab/kahuna_rs/README.md`): run them with
+`uv run --no-project --python 3.14 --with <wheel> python` in place of
+`python3`. Tests that need the wheel skip without it.
 
-    python3 -m unittest lab.test_ismcts                 # tests (~10 s)
+    python3 -m unittest discover -s lab -t .            # tests
     python3 -m lab.tournament greedy random --games 100
-    python3 -m lab.tournament ismcts:iterations=100000,seconds=0.25 greedy --games 40
-    python3 -m lab.tournament ismcts:iterations=1000 ismcts:iterations=200 --workers 10
-    python3 -m lab.tournament ismcts ismcts --games 10 --log lab/selfplay/x.jsonl
+    python3 -m lab.tournament rs:iterations=100000,seconds=0.25 greedy --games 40
+    python3 -m lab.tournament rs:iterations=1000 rs:iterations=200 --workers 10
+    python3 -m lab.tournament rs rs --games 10 --log lab/selfplay/x.jsonl
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
 Play the AI in the browser (meeple's web UI; the lobby offers a select of
@@ -42,8 +48,17 @@ Versions have names (`lab/versions.py`), such as `nn2-search-20k-c2` for
 `rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/leaf-v2-search.bin`; anything
 that takes an agent spec also takes a name. `python3 -m lab.versions NAME`
 prints the spec, the first commit that runs it and the steps to run it from
-that commit. Rate every named version in `lab/results/` (Bradley-Terry,
-greedy fixed at 1000; see "Elo" under Results):
+that commit. Seats that sample worlds exactly (from `EXACT_COMMIT` in
+`lab/versions.py` on; the result row's `a_exact`/`b_exact`, from the
+loaded wheel's `SAMPLER`) have names ending in `-exact`, e.g.
+`nn2-search-20k-c2-exact`; a sampling name without it means the old
+sampler and runs only at commits before 0af4e09. `lab.tournament` runs
+`rs:` seats only on a wheel that reports this code's `SAMPLER` (wheels from
+0af4e09 up to 4138cbb sample exactly without reporting it) and rejects a
+name whose sampler the seat lacks, so two names play each other only when
+both are on the same side of the change (`cheat` names fit either). Rate
+every named version in `lab/results/` (Bradley-Terry, greedy fixed at 1000;
+see "Elo" under Results):
 
     uv run --no-project --python 3.14 --with numpy python -m lab.elo
 
@@ -68,10 +83,10 @@ also replay only at an older commit. `lab.tactics` replays the logs and writes t
 report used for `lab/TACTICS.md`.
 
 Agent specs: `random`, `greedy` (`HeuristicAgent(evaluate)`), or
-`ismcts:key=value,...` with any `ISMCTSAgent` constructor argument
-(`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`, `rollout_plies`,
-`eval_scale`, `margin_weight`, `resample_every`, `mast_eps`, `leaf`), or
-`rs:key=value,...` for the Rust search (`lab/kahuna_rs/README.md`). Spec strings
+`rs:key=value,...` for the Rust search with any `RSAgent` constructor
+argument (`iterations`, `seconds`, `c`, `rollout`=`random`|`trunc`,
+`rollout_plies`, `eval_scale`, `margin_weight`, `resample_every`, `mast_eps`,
+`leaf`, `mo`, `cheat`, `mast_island`, `nst`, `nn`; `lab/rs_agent.py`). Spec strings
 mean the defaults at the time of the run, so older result lines that omit a
 parameter used older defaults. Each run appends a JSON line to
 `lab/results/<date>.jsonl` (`score` = (wins + draws/2)/games; `ci95` is a
@@ -80,8 +95,9 @@ including forced single-action calls).
 
 ## Design
 
-- SO-ISMCTS (`lab/ismcts.py`). Each iteration determinizes with
-  `state.resample_from_infostate(root_player, rng)` and walks one shared tree.
+- SO-ISMCTS, first in Python (`lab/ismcts.py`, since removed) and now in
+  the Rust port (`lab/kahuna_rs/src/search.rs`). Each iteration samples a
+  world with `lab/kahuna_rs/src/determinize.rs` and walks one shared tree.
   Edges are keyed by `_LogNode.observed(root_player)`: for player actions the
   key is computed without applying the action (same masking code); for chance
   it is read from the new log entry. Opponent face-down discards collapse to
@@ -100,7 +116,7 @@ including forced single-action calls).
   decision plies, stopping at the next scoring, then
   `tanh(evaluate(s, 0) / eval_scale)`.
 - Final move: most-visited root child; forced moves skip search.
-- Cost per iteration (midgame, M-series core): determinization ~1.4 ms,
+- Cost per iteration in Python (midgame, M-series core): determinization ~1.4 ms,
   full random rollout ~1.5 ms, 20-ply truncated ~0.5 ms.
 
 ## Results
@@ -186,7 +202,7 @@ Findings:
 - The first player (seat 0) wins about 58% of games: 578 of the 1,000 games
   above, consistent across rows (109-120 per 200).
 
-Defaults in `ISMCTSAgent` are the tuned settings (`rollout="trunc"`,
+`RSAgent` keeps the tuned defaults of `ISMCTSAgent` (`rollout="trunc"`,
 `rollout_plies=10`, `mast_eps=0.5`, `resample_every=16`, `c=1.0`,
 `eval_scale=10`, and `leaf="fit"` since phase 3). Rows before the 600-game
 c result used c=0.7 by default.
@@ -618,18 +634,36 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree. Both samplers also draw the
-   opponent's hidden cards in proportion to the pile at that point, which
-   still holds the cards the viewer sees drawn later: in the opening deal,
-   with six distinct islands visible to the viewer, the opponent's first
-   card lands on a given one of them with probability 0.083 (20,000 samples
-   in each language) against the correct 1/18 = 0.056. This breaks the
-   `resample_from_infostate` contract in `meeple/framework/game.py`
-   (#32).
-   Weighting each candidate by its pile count minus the copies the viewer
-   sees drawn later in the same reshuffle period makes unconstrained draws
-   exact (about 40 lines across Python and Rust); test it against the
-   current best before the policy prior.
+   the opponent's view for the opponent's tree. The sampler draws the
+   opponent's hidden cards from the exact posterior given every card the
+   viewer has seen drawn, played or discarded, with each hidden draw and
+   face-down discard uniformly random (#32): forward filtering over the
+   opponent's possible hands, then backward sampling. It is exact while
+   every forward table fits the cap of 2^20 (1,048,576) states and a
+   particle approximation beyond, redone exactly when later evidence
+   rules out every kept state. An opening with five face-down discards
+   before the first reshuffle reaches 884,238 states and filters exactly
+   (0.09 s, 88 MiB, release build); one with six reaches 1,122,576, thins
+   once, and gives the opponent's last blind draw a 12.6% chance of being
+   ALOA against the exact 2/13 (15.4%). The old cap of 4,096 states was
+   exceeded in 1 of 800 self-play positions measured. Measuring the exact sampler against the old one
+   needs old and new builds in one match, which the cross-build seats of
+   the next PR provide; plain `lab.tournament` rejects that pair in
+   either build.
+   - Next for the sampler, in its own PR: a lumped filter. Islands that no
+     op has mentioned yet are interchangeable, so the filter can count how
+     many of them have each (hand, hidden) pattern instead of listing every
+     assignment. On the five-discard opening this shrinks the largest table
+     from 884,238 to 6,536 states. It helps less once most islands have
+     been mentioned (not measured), so it still needs a cap. It would also
+     keep time budgets: the filter runs before a `seconds=` search checks
+     its deadline, so a discard-heavy history can overrun the budget. And
+     it would bound memory, since backward sampling keeps every forward
+     table: a history in which one player draws blind and discards face
+     down every turn for three rounds peaks at 872 MiB RSS for a
+     2,000-iteration move, while resampling every position of 400 logged
+     games with `nn4-search-20k-c2-mast0.25-nst4` on one side (43,708
+     positions) peaks at 22 MiB and takes at most 1 ms.
 4. Other strength ideas not yet tried: progressive bias from the net at
    expansion.
 5. Give each new version a name in `lab/versions.py`, enough games
@@ -672,8 +706,11 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 (`nn4-search-20k-c2`, Elo 2638, now `leaf.bin`). A 256x256 net on the v4
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
-gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) is the
-play page's default and ties `nn4-search-20k-c2-nst4` (Elo 2661) as the
-strongest agent. Next action: weight the samplers' hidden draws by unseen
-copies (step 3) and test it against the current best, then a policy prior
-trained on the logged root visits (step 6).
+gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2655) ties
+`nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. The sampler
+now draws hidden cards from the exact posterior, and runs from then on are
+named `-exact`; the play page's default is
+`nn4-search-20k-c2-mast0.25-nst4-exact`. Next action: measure the exact
+sampler against `nn4-search-20k-c2-mast0.25-nst4` with the cross-build
+seats of the next PR (step 3), then a policy prior trained on the logged
+root visits (step 6).

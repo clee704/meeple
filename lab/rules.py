@@ -2,14 +2,13 @@
 rule helps on its own.
 
 Tournament spec: `rules:NAME[,NAME...][@BASE]`, e.g. `rules:timing` (greedy
-base) or `rules:take3@ismcts:seconds=0.25`. Each rule sees the state and the
+base) or `rules:take3@rs:seconds=0.25`. Each rule sees the state and the
 base agent's choice and returns None, a replacement action, or a list of
 allowed actions from which the base agent's preferred one is taken; the first
 rule that answers wins.
 """
 
 from lab import _env  # noqa: F401
-from lab.ismcts import ISMCTSAgent, _player_key
 from meeple.ai.base import Agent
 from meeple.ai.heuristic import HeuristicAgent
 from meeple.games.kahuna.engine import (
@@ -133,8 +132,6 @@ class RuleAgent(Agent):
         self._rules = [RULES[n] for n in names]
 
     def select_action(self, state, rng):
-        if isinstance(self._base, ISMCTSAgent):
-            self._base.last_root = None
         action = self._base.select_action(state, rng)
         for rule in self._rules:
             override = rule(state, action)
@@ -145,13 +142,8 @@ class RuleAgent(Agent):
         return action
 
     def _preferred(self, state, actions: list[int]) -> int | None:
-        root = getattr(self._base, "last_root", None)
-        if root is None:
+        # An `RSAgent` base resets `last_stats` on every call.
+        stats = getattr(self._base, "last_stats", None)
+        if stats is None:
             return _greedy_among(state, actions)
-        me = state.current_player()
-
-        def visits(a):
-            ch = root.children.get(_player_key(me, a, me))
-            return ch.visits if ch is not None else 0
-
-        return max(actions, key=visits, default=None)
+        return max(actions, key=lambda a: stats.get(a, (0, 0.0))[0], default=None)

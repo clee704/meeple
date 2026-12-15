@@ -726,3 +726,9 @@ def test_round_points_log_matches_final_scores(seed):
     assert totals == final.scores
     if final.premature_winner is None:
         assert len(final.round_points) == 3
+
+
+def test_resample_from_infostate_points_to_the_rust_sampler():
+    state = KahunaGame().new_initial_state()
+    with pytest.raises(NotImplementedError, match="kahuna_rs"):
+        state.resample_from_infostate(0, random.Random(0))
