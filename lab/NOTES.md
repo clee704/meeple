@@ -613,8 +613,10 @@ limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
   explain why search past 20,000 iterations gains little.
 - Root values are not pessimistic. The mean reward of the most-visited
   root action minus the game's result (+1, -1 or 0) is +0.081 for A and
-  +0.015 for B without `cheat`, and +0.011 and +0.077 with it. An opponent
-  that knows too much would push these below zero.
+  +0.015 for B without `cheat`, and +0.011 and +0.077 with it, each
+  within about ±0.06 (95%, from about 22,000 decisions in 400 games per
+  side; decisions in one game share its result). An opponent that knows
+  too much would push these below zero.
 - So the search's opponent seeing the root player's hand has no measurable
   cost, and resampling that hand from the opponent's view waits.
 
