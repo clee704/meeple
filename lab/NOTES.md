@@ -532,6 +532,7 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 |---|---:|---:|
 | nn4-search-20k-c2-mast0.25-nst4 | 2656 | 103 |
 | nn4-search-20k-c2-mast0.25 | 2654 | 107 |
+| nn4-search-200k-c4-mast0.25-nst4-exact | 2648 | 110 |
 | nn4-search-20k-c2-mast0.25-nst4-exact | 2648 | 105 |
 | nn4-search-20k-c2 | 2638 | 104 |
 | nn3-search-20k-c2 | 2628 | 104 |
@@ -591,6 +592,31 @@ The direct match puts the exact sampler 13 Elo below the old one (-37 to
 scored 0.546 ("Elo"); neither difference is significant. The fit rates the
 exact agent 2648 against the old one's 2656. At 20,000 iterations, the old
 sampler's bias costs no measurable strength.
+
+### Hidden information at 200,000 iterations
+
+Every sampled world holds the root player's real hand, so the search's
+opponent plays as if it sees that hand (#37). To find out whether that
+limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
+`mast_eps=0.25`, `nst=4`, exact sampler) played 200,000 iterations against
+20,000 at 12ba205 on 2026-12-15, on the server with seeds 371 and 372
+(logs `lab/selfplay/k37-*.jsonl`):
+
+| A | B | A W-L-D | A score (95% CI) | s/decision A, B |
+|---|---|---|---|---|
+| 200k, c=4 | 20k, c=2 | 199-199-2 | 0.500 (0.451-0.549) | 1.26, 0.12 |
+| 200k, c=4, cheat | 20k, c=2, cheat | 215-185-0 | 0.537 (0.489-0.586) | 1.21, 0.11 |
+
+- Ten times more search gains nothing with hidden cards and little with
+  both hands visible; the two rows differ by less than their noise. As
+  with the fitted leaf ("Cheat diagnostic"), hidden information does not
+  explain why search past 20,000 iterations gains little.
+- Root values are not pessimistic. The mean reward of the most-visited
+  root action minus the game's result (+1, -1 or 0) is +0.081 for A and
+  +0.015 for B without `cheat`, and +0.011 and +0.077 with it. An opponent
+  that knows too much would push these below zero.
+- So the search's opponent seeing the root player's hand has no measurable
+  cost, and resampling that hand from the opponent's view waits.
 
 ### Time scaling
 
@@ -679,10 +705,10 @@ play may have no simple rule.
    search settings are now tuned for v4.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
-   inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree (#37: every sampled world
-   holds the root player's real hand, so the search's opponent plays as if
-   it sees that hand). The sampler draws the
+   inference in determinizations. Sampling the root player's hand from the
+   opponent's view for the opponent's tree (#37) waits: the search's
+   opponent sees that hand, but this showed no measurable cost ("Hidden
+   information at 200,000 iterations"). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
@@ -774,5 +800,7 @@ gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
 now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
 `nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
-strongly as the old sampler's agent ("Exact sampler"). Next action: a policy
+strongly as the old sampler's agent ("Exact sampler"). With its settings,
+200,000 iterations tie 20,000 with or without seeing both hands ("Hidden
+information at 200,000 iterations"). Next action: a policy
 prior trained on the logged root visits (step 6).
