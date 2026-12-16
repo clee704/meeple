@@ -598,6 +598,11 @@ Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
 workers on the Mac: 139-60-1, score 0.70 (0.63-0.76). Strength still rises
 steeply with time past 0.25 s, so a faster engine buys strength directly.
 
+A Linux wheel built for x86-64-v3 (`lab/kahuna_rs/README.md`, Build) runs
+faster on the server. In 24 seeded games of
+`nn4-search-20k-c2-mast0.25-nst4-exact` against itself, run twice with each
+wheel, it took 0.099 s per call against 0.118 s and chose the same moves.
+
 ### LLM player
 
 `lab/llm.py` asks a model for each decision, through the `claude` CLI
