@@ -59,10 +59,12 @@ uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-g
 ```
 
 The Linux wheel runs on any x86_64 CPU. If the CPU that will run it supports
-x86-64-v3 (AVX2 and FMA), export this before the Linux build above, or before
-`python3 -m lab.builds prepare`; in one test, search then took 16% less time
-per decision. With glibc 2.33 or later, `/lib64/ld-linux-x86-64.so.2 --help`
-lists `x86-64-v3 (supported, searched)` on such a CPU.
+x86-64-v3 (AVX2, FMA, BMI2 and others), export this before the Linux build
+above, or before `python3 -m lab.builds prepare`, which builds an older
+commit's wheels (`lab/NOTES.md`, Running); in one test, search then took 16%
+less time per decision. With glibc 2.33 or later,
+`/lib64/ld-linux-x86-64.so.2 --help` lists `x86-64-v3 (supported, searched)`
+on such a CPU.
 
 ```bash
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=x86-64-v3"
