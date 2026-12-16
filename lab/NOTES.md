@@ -608,17 +608,23 @@ limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
 | 200k, c=4, cheat | 20k, c=2, cheat | 215-185-0 | 0.537 (0.489-0.586) | 1.21, 0.11 |
 
 - Ten times more search gains nothing with hidden cards and little with
-  both hands visible; the two rows differ by less than their noise. As
+  both hands visible. The rows differ by 0.037 (95% interval about -0.03
+  to +0.11), so seeing both hands adds at most about 0.1 to what deeper
+  search gains, and 400 games cannot tell whether it adds anything. As
   with the fitted leaf ("Cheat diagnostic"), hidden information does not
   explain why search past 20,000 iterations gains little.
-- Root values are not pessimistic. The mean reward of the most-visited
+- Calibration shows no effect either. The mean reward of the most-visited
   root action minus the game's result (+1, -1 or 0) is +0.081 for A and
-  +0.015 for B without `cheat`, and +0.011 and +0.077 with it, each
-  within about ±0.06 (95%, from about 22,000 decisions in 400 games per
-  side; decisions in one game share its result). An opponent that knows
-  too much would push these below zero.
-- So the search's opponent seeing the root player's hand has no measurable
-  cost, and resampling that hand from the opponent's view waits.
+  +0.015 for B without `cheat`, and +0.011 and +0.077 with it, each with a
+  95% interval of about ±0.06 (about 22,000 decisions in 400 games per
+  side; decisions in one game share its result). Older logs show the same
+  spread with and without `cheat` (#37), so these values alone cannot
+  isolate the opponent's knowledge. Against `cheat`, an opponent that knew
+  too much should lower both sides' values; here A's is 0.070 higher and
+  B's 0.062 lower, each ±0.09.
+- So the search's opponent seeing the root player's hand has no cost that
+  400 games can detect, and resampling that hand from the opponent's view
+  is deferred.
 
 ### Time scaling
 
@@ -708,9 +714,10 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations. Sampling the root player's hand from the
-   opponent's view for the opponent's tree (#37) waits: the search's
-   opponent sees that hand, but this showed no measurable cost ("Hidden
-   information at 200,000 iterations"). The sampler draws the
+   opponent's view for the opponent's tree (#37) is deferred: the
+   search's opponent sees that hand, but the 200,000-iteration test found
+   no measurable cost ("Hidden information at 200,000 iterations"). The
+   sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
