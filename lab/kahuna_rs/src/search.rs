@@ -444,6 +444,12 @@ impl<'a> Searcher<'a> {
             self.played.push(k);
             s.apply_player(action as u16);
         }
+        self.finish(s);
+    }
+
+    /// Plays out `s` from the end of the tree phase and backs the result up
+    /// along both paths and into the MAST statistics.
+    fn finish(&mut self, s: State) {
         let r0 = if s.is_terminal() {
             self.terminal_reward(&s)
         } else {
