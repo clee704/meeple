@@ -67,13 +67,14 @@ uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-g
 
 `python3 -m lab.builds prepare COMMIT` builds an older commit's wheels the
 same way (`lab/NOTES.md`, Running): one for this machine, and one more for
-each `--target TRIPLE`.
+each `--target TRIPLE` other than this machine's own.
 
-Cargo's own settings, such as `RUSTFLAGS` or a `[target.<triple>]` table in
-`~/.cargo/config.toml`, apply to these builds. A Linux x86_64 wheel runs on
-any x86_64 CPU by default. If the CPU that will run it supports x86-64-v3
-(AVX2, FMA, BMI2 and others), export this before building; in one test,
-search then took 16% less time per decision. With glibc 2.33 or later,
+Cargo's own settings, such as a `[target.<triple>]` table in
+`~/.cargo/config.toml`, apply to these builds; an exported `RUSTFLAGS`
+replaces every per-target flag, including the one below. A Linux x86_64 wheel
+runs on any x86_64 CPU by default. If the CPU that will run it supports
+x86-64-v3 (AVX2, FMA, BMI2 and others), export this before building; in one
+test, search then took 16% less time per decision. With glibc 2.33 or later,
 `/lib64/ld-linux-x86-64.so.2 --help` lists `x86-64-v3 (supported, searched)`
 on such a CPU.
 
@@ -90,24 +91,22 @@ so add `--reinstall-package kahuna-rs` to the first `uv run` after a rebuild.
 
 ## Run
 
-From the repository root:
+From the repository root, with `WHEEL` set to the wheel for the machine that
+runs the command, for example
+`lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl` on an
+Apple silicon Mac:
 
 ```bash
-MAC=lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl
-uv run --no-project --python 3.14 --with $MAC \
+uv run --no-project --python 3.14 --with $WHEEL \
     python -m lab.tournament rs:iterations=2000 greedy --games 100 --workers 6
-
-LINUX=lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
-offload run --sync lab/kahuna_rs/wheels -- uv run --no-project --python 3.14 --with $LINUX \
-    python -m lab.tournament rs:iterations=2000 rs:iterations=500 --games 100 --workers 12
 ```
 
 ## Checks
 
 ```bash
-uv run --no-project --python 3.14 --with $MAC python -m unittest lab.test_kahuna_rs
-uv run --no-project --python 3.14 --with $MAC python -m lab.check_kahuna_rs engine
-uv run --no-project --python 3.14 --with $MAC python -m lab.check_kahuna_rs determinize
+uv run --no-project --python 3.14 --with $WHEEL python -m unittest lab.test_kahuna_rs
+uv run --no-project --python 3.14 --with $WHEEL python -m lab.check_kahuna_rs engine
+uv run --no-project --python 3.14 --with $WHEEL python -m lab.check_kahuna_rs determinize
 ```
 
 `cargo test` runs the Rust unit tests, including a check that each `mo`

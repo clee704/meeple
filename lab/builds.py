@@ -4,22 +4,22 @@
 
 `prepare` extracts the commit's tree (`git archive`) into the gitignored
 `lab/builds/<short commit>/`, builds there a kahuna_rs wheel for this machine
-and one for each Rust target triple given with `--target`, cross-compiled with
-zig (lab/kahuna_rs/README.md, Build), removes Cargo's `target/`, checks that
-this machine's wheel imports, and writes `BUILD.json` with the full commit.
-The agent spec `X@<short commit>` then plays X from that build: `BuildAgent`
-starts this file as a script in a uv environment with the build's wheel for
-this machine, with cwd and sys.path at the build's tree, and asks it for moves
-over JSON lines. As a script this file imports only the stdlib and the build's
-own `lab.tournament` and engine, so it serves trees older than itself, as long
-as the engine's actions and `make_agent(spec)` keep their meaning.
-`sampler(C)` reports the `SAMPLER` and `EXACT_SAMPLER` of the build's wheel,
-which `lab.tournament` reads to name the side; `lab.versions.name` names X
-only if X is a canonical spec. `prepare` refuses commits that contain 0af4e09
-but not fad95a6: their wheels sample exactly and report `EXACT_SAMPLER` alone
-or no marker, so no agent of theirs can be named. To play a build on another
-machine, prepare it with that machine's `--target` and copy `lab/builds/`
-there along with today's wheels.
+and one for each other Rust target triple given with `--target`,
+cross-compiled with zig (lab/kahuna_rs/README.md, Build), removes Cargo's
+`target/`, checks that this machine's wheel imports, and writes `BUILD.json`
+with the full commit. The agent spec `X@<short commit>` then plays X from that
+build: `BuildAgent` starts this file as a script in a uv environment with the
+build's wheel for this machine, with cwd and sys.path at the build's tree, and
+asks it for moves over JSON lines. As a script this file imports only the
+stdlib and the build's own `lab.tournament` and engine, so it serves trees
+older than itself, as long as the engine's actions and `make_agent(spec)` keep
+their meaning. `sampler(C)` reports the `SAMPLER` and `EXACT_SAMPLER` of the
+build's wheel, which `lab.tournament` reads to name the side;
+`lab.versions.name` names X only if X is a canonical spec. `prepare` refuses
+commits that contain 0af4e09 but not fad95a6: their wheels sample exactly and
+report `EXACT_SAMPLER` alone or no marker, so no agent of theirs can be named.
+To play a build on another machine, prepare it with that machine's `--target`
+and copy `lab/builds/` there along with today's wheels.
 """
 
 import argparse
@@ -69,7 +69,8 @@ class Driver:
             raise FileNotFoundError(f"no build at {tree}: run lab.builds prepare {commit}")
         wheels = sorted((tree / "lab" / "kahuna_rs" / "wheels").glob(WHEEL))
         if len(wheels) != 1:
-            raise FileNotFoundError(f"want one {WHEEL} wheel in {tree}, found {len(wheels)}")
+            hint = " (prepare it with --target for this machine)" if not wheels else ""
+            raise FileNotFoundError(f"want one {WHEEL} wheel in {tree}, found {len(wheels)}{hint}")
         cmd = _python(wheels[0]) + ["--with", "numpy", "python", "-I", __file__, "serve", str(tree)]
         self.proc = subprocess.Popen(
             cmd, cwd=tree, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -237,7 +238,13 @@ def prepare(rev: str, targets: Sequence[str] = ()) -> Path:
         raise SystemExit(f"git archive {full} failed")
     rs = tree / "lab" / "kahuna_rs"
     env = dict(os.environ, PATH=f"{Path.home()}/.cargo/bin:{os.environ['PATH']}")
-    cross = [["uvx", "--with", "ziglang", *MATURIN, "--zig", "--target", t] for t in targets]
+    # The host build covers this machine's own triple; building it again would
+    # leave two wheels for this machine.
+    rustc = subprocess.run(["rustc", "-vV"], env=env, capture_output=True, text=True, check=True)
+    host = re.search(r"^host: (\S+)$", rustc.stdout, re.M)[1]
+    cross = [
+        ["uvx", "--with", "ziglang", *MATURIN, "--zig", "--target", t] for t in targets if t != host
+    ]
     for cmd in [HOST_BUILD, *cross]:
         subprocess.run(cmd, cwd=rs, env=env, check=True)
     shutil.rmtree(rs / "target")  # Cargo's artifacts, most of the tree's size
