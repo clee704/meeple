@@ -30,9 +30,10 @@
 //! state, both hands included, and the single tree is keyed by an
 //! omniscient viewer, so no key is masked.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::determinize::{compile, resample};
+use crate::determinize::{compile, resample, Flow};
 use crate::engine::{
     replay, Entry, Reason, State, DISCARD_BASE, FACEUP_BASE, NUM_ACTIONS, NUM_ISLANDS,
 };
@@ -46,6 +47,13 @@ const CHANCE_KEY: u16 = 512;
 const MASKED_CARD: u16 = 15;
 /// The viewer that sees everything: its keys are never masked.
 const OMNISCIENT: u8 = 2;
+/// The flow memory past which `Searcher::opponent_view_world` stops
+/// caching, bounding the cache of each searcher. On a discard-heavy
+/// history a flow takes about 51 MiB and a search samples about six
+/// distinct histories, so the cap holds all of them; recompiling evicted
+/// flows instead costs far more time and, through allocator churn, a
+/// higher peak than keeping them.
+const OV_CACHE_BYTES: usize = 512 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Leaf {
@@ -186,6 +194,12 @@ pub struct Searcher<'a> {
     /// The previous player action's MAST key in this rollout.
     prev: Option<u16>,
     me: u8,
+    /// Per search, the opponent's replayed log and compiled flow by
+    /// sampled history, and the flows' total heap size.
+    ov_flows: HashMap<Vec<i64>, (Vec<Entry>, Flow)>,
+    ov_flow_bytes: usize,
+    /// `OV_CACHE_BYTES`, lowered by tests.
+    ov_cache_limit: usize,
 }
 
 pub struct Outcome {
@@ -214,6 +228,9 @@ impl<'a> Searcher<'a> {
             played_pairs: Vec::new(),
             prev: None,
             me: 0,
+            ov_flows: HashMap::new(),
+            ov_flow_bytes: 0,
+            ov_cache_limit: OV_CACHE_BYTES,
         }
     }
 
@@ -449,7 +466,9 @@ impl<'a> Searcher<'a> {
     /// (the opponent's own selection frequencies) when every legal action
     /// has a child. An untried legal action would be the opponent's next
     /// expansion, which this tree has not evaluated, so then the rollout
-    /// policy chooses instead. Records the MAST key like a tree move.
+    /// policy chooses instead. Records the MAST key like a tree move, and
+    /// like one ends the run of rollout-policy moves that forms N-gram
+    /// pairs.
     fn tree_choice(&mut self, tree: usize, node: u32, s: &State) -> u8 {
         let legal = s.legal_actions();
         let legal = legal.as_slice();
@@ -471,6 +490,7 @@ impl<'a> Searcher<'a> {
         let a = legal[i];
         let k = self.mast_key(s, a);
         self.played.push(k);
+        self.prev = None;
         a
     }
 
@@ -619,13 +639,42 @@ impl<'a> Searcher<'a> {
     /// The world `history` (a world sampled from the root player's view)
     /// with every card hidden from the opponent redrawn from the
     /// opponent's posterior given that world's log, so the opponent's
-    /// cards keep their sampled values.
+    /// cards keep their sampled values. A search samples few distinct
+    /// histories, so their compiled flows are cached (`compile` uses no
+    /// randomness, so the cache changes no result) until they pass
+    /// `OV_CACHE_BYTES`; later histories are compiled each time.
     fn opponent_view_world(&mut self, history: &[i64]) -> Result<State, String> {
         let opponent = 1 - self.me as usize;
-        let (_, entries) = replay(history)?;
-        let flow = compile(&entries, opponent);
-        let mut scratch = Vec::with_capacity(entries.len());
-        resample(&entries, &flow, opponent, &mut self.rng, &mut scratch)
+        let mut scratch = Vec::with_capacity(history.len());
+        if !self.ov_flows.contains_key(history) {
+            let (_, entries) = replay(history)?;
+            let flow = compile(&entries, opponent);
+            if self.ov_flow_bytes >= self.ov_cache_limit {
+                return resample(&entries, &flow, opponent, &mut self.rng, &mut scratch);
+            }
+            self.ov_flow_bytes += flow.heap_bytes();
+            self.ov_flows.insert(history.to_vec(), (entries, flow));
+        }
+        let (entries, flow) = &self.ov_flows[history];
+        resample(entries, flow, opponent, &mut self.rng, &mut scratch)
+    }
+
+    /// A world sampled from the root player's view of `entries`, whose
+    /// history is left in `scratch`, or with `opponent_view` that world
+    /// redrawn from the opponent's view.
+    fn sample_world(
+        &mut self,
+        entries: &[Entry],
+        flow: &Flow,
+        scratch: &mut Vec<i64>,
+        opponent_view: bool,
+    ) -> Result<State, String> {
+        let world = resample(entries, flow, self.me as usize, &mut self.rng, scratch)?;
+        if opponent_view {
+            self.opponent_view_world(scratch)
+        } else {
+            Ok(world)
+        }
     }
 
     /// Searches the decision at the end of `history` (a player, not chance,
@@ -660,6 +709,8 @@ impl<'a> Searcher<'a> {
         }
         self.idle_mast.iter_mut().for_each(|m| *m = (0.0, 0));
         self.idle_pairs.iter_mut().for_each(|m| *m = (0.0, 0));
+        self.ov_flows.clear();
+        self.ov_flow_bytes = 0;
         // With `cheat` every iteration starts from the true state.
         let flow = (!self.p.cheat).then(|| compile(entries, me as usize));
         let mut scratch = Vec::with_capacity(entries.len());
@@ -672,11 +723,8 @@ impl<'a> Searcher<'a> {
         while i < self.p.iterations {
             if let Some(flow) = &flow {
                 if i.is_multiple_of(self.p.resample_every) {
-                    world = resample(entries, flow, me as usize, &mut self.rng, &mut scratch)?;
                     opponent_view = split && self.p.opponent_view(i / self.p.resample_every);
-                    if opponent_view {
-                        world = self.opponent_view_world(&scratch)?;
-                    }
+                    world = self.sample_world(entries, flow, &mut scratch, opponent_view)?;
                     if opponent_view != swapped {
                         std::mem::swap(&mut self.mast, &mut self.idle_mast);
                         std::mem::swap(&mut self.pairs, &mut self.idle_pairs);
@@ -1086,5 +1134,195 @@ mod tests {
         let p = params(true, true);
         let (state, entries) = replay(&random_history(3, 20)).unwrap();
         assert!(Searcher::new(&p, 3).search(&state, &entries).is_err());
+    }
+
+    /// A searcher whose tree 1 holds a root with a child of `visits[i]`
+    /// visits for the `i`-th legal action at `s`, or none for 0.
+    fn tree_with_children<'a>(p: &'a Params, s: &State, visits: &[u32]) -> Searcher<'a> {
+        let mut searcher = Searcher::new(p, 5);
+        searcher.trees[1].push(Node::new(CHANCE));
+        let legal = s.legal_actions();
+        for (&a, &v) in legal.as_slice().iter().zip(visits) {
+            if v > 0 {
+                let key = player_key(s.to_move, a, 1);
+                let child = searcher.add_child(1, 0, key, s.to_move as i8);
+                searcher.trees[1][child as usize].visits = v;
+            }
+        }
+        searcher
+    }
+
+    /// How often `tree_choice` picks each legal action at `s` in `n` calls.
+    fn choice_counts(searcher: &mut Searcher, s: &State, n: usize) -> Vec<usize> {
+        let legal = s.legal_actions();
+        let legal = legal.as_slice();
+        let mut counts = vec![0; legal.len()];
+        for _ in 0..n {
+            let a = searcher.tree_choice(1, 0, s);
+            counts[legal.iter().position(|&b| b == a).unwrap()] += 1;
+        }
+        counts
+    }
+
+    #[test]
+    fn tree_choice_follows_visits_until_a_child_is_missing() {
+        let (s, _) = replay(&[0, 1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let n_legal = s.legal_actions().as_slice().len();
+        assert!(n_legal >= 4);
+        let mut p = params(true, false);
+        p.mast_eps = 0.0;
+        let n = 20000;
+        // Every action has a child: picks follow the visits 1, 2, 3, ...
+        let visits: Vec<u32> = (1..=n_legal as u32).collect();
+        let total: u32 = visits.iter().sum();
+        let mut searcher = tree_with_children(&p, &s, &visits);
+        let counts = choice_counts(&mut searcher, &s, n);
+        for (&c, &v) in counts.iter().zip(&visits) {
+            let expected = n as f64 * v as f64 / total as f64;
+            assert!(
+                (c as f64 - expected).abs() < 5.0 * expected.sqrt() + 1.0,
+                "{counts:?}"
+            );
+        }
+        // One action lacks a child: the rollout policy (uniform with
+        // `mast_eps = 0`) chooses, ignoring the other children's visits.
+        let mut visits = vec![1; n_legal];
+        visits[0] = 1000;
+        visits[1] = 0;
+        let mut searcher = tree_with_children(&p, &s, &visits);
+        let counts = choice_counts(&mut searcher, &s, n);
+        let expected = n as f64 / n_legal as f64;
+        for &c in &counts {
+            assert!(
+                (c as f64 - expected).abs() < 5.0 * expected.sqrt(),
+                "{counts:?}"
+            );
+        }
+    }
+
+    /// N-gram pairs join only consecutive rollout-policy moves, so a move
+    /// read from the opponent's tree ends the run: a fallback, a tree move
+    /// and another fallback record no pair.
+    #[test]
+    fn tree_moves_break_ngram_pairs() {
+        let (s, _) = replay(&[0, 1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let n_legal = s.legal_actions().as_slice().len();
+        let mut p = params(true, false);
+        p.nst = 1;
+        let mut full = tree_with_children(&p, &s, &vec![1; n_legal]);
+        let mut partial = vec![1; n_legal];
+        partial[0] = 0;
+        let mut partial = tree_with_children(&p, &s, &partial);
+        full.trees[0] = std::mem::take(&mut partial.trees[1]);
+        // Tree 0 lacks a child, so tree_choice falls back there.
+        full.tree_choice(0, 0, &s);
+        full.tree_choice(0, 0, &s);
+        assert_eq!(full.played_pairs.len(), 1);
+        full.tree_choice(1, 0, &s);
+        full.tree_choice(0, 0, &s);
+        assert_eq!(full.played.len(), 4);
+        assert_eq!(full.played_pairs.len(), 1);
+    }
+
+    /// A legal position with both players' face-down discards, the root
+    /// player's (player 0's) on both sides of a reshuffle, and player 0 to
+    /// move.
+    const RESHUFFLED: [i64; 60] = [
+        11, 0, 5, 7, 7, 10, 1, 8, 3, 33, 135, 2, 136, 1, 135, 9, 36, 135, 9, 137, 6, 25, 135, 4,
+        49, 41, 135, 10, 135, 5, 0, 117, 135, 3, 141, 144, 136, 6, 135, 11, 38, 135, 0, 135, 4,
+        135, 8, 135, 2, 140, 137, 142, 136, 141, 138, 9, 2, 1, 143, 144,
+    ];
+
+    /// The cards of `s` that player `viewer` cannot see.
+    fn hidden_from(s: &State, viewer: usize) -> ([u8; NUM_ISLANDS], [u8; NUM_ISLANDS]) {
+        (s.hands[1 - viewer], s.hidden_discards[1 - viewer])
+    }
+
+    /// An opponent-view world keeps the opponent's cards from the root
+    /// player's sampled world (not the real ones) and redraws the root
+    /// player's hidden cards, consistently with what the opponent saw.
+    #[test]
+    fn opponent_view_world_redraws_the_root_players_cards() {
+        let (real, entries) = replay(&RESHUFFLED).unwrap();
+        assert_eq!(real.to_move, 0);
+        let discards0 = |range: &[Entry]| {
+            range
+                .iter()
+                .filter(|e| e.actor == 0 && e.action as u16 >= DISCARD_BASE)
+                .count()
+        };
+        let reshuffle = entries.iter().position(|e| e.reshuffle).unwrap();
+        assert!(discards0(&entries[..reshuffle]) > 0 && discards0(&entries[reshuffle..]) > 0);
+        let p = params(true, false);
+        let mut searcher = Searcher::new(&p, 21);
+        searcher.me = 0;
+        let flow = compile(&entries, 0);
+        let mut scratch = Vec::new();
+        let (mut opponent_differs, mut root_differs) = (0, 0);
+        let mut root_draws = std::collections::HashSet::new();
+        for _ in 0..300 {
+            let w = searcher
+                .sample_world(&entries, &flow, &mut scratch, true)
+                .unwrap();
+            let (sampled, _) = replay(&scratch).unwrap();
+            // The opponent's own cards are the sampled world's.
+            assert_eq!(hidden_from(&w, 0), hidden_from(&sampled, 0));
+            opponent_differs += (hidden_from(&sampled, 0) != hidden_from(&real, 0)) as u32;
+            root_differs += (hidden_from(&w, 1) != hidden_from(&real, 1)) as u32;
+            root_draws.insert(hidden_from(&w, 1));
+            // Everything the opponent sees matches, and every card is
+            // somewhere.
+            assert_eq!(w.bridges, real.bridges);
+            assert_eq!(w.face_up, real.face_up);
+            assert_eq!(w.discard, real.discard);
+            assert_eq!(w.hand_len, real.hand_len);
+            assert_eq!(w.pile_len, real.pile_len);
+            assert_eq!(w.scores, real.scores);
+            assert_eq!(w.to_move, real.to_move);
+            assert_eq!(w.faceup_takes, real.faceup_takes);
+            for i in 0..NUM_ISLANDS {
+                let face_up = w.face_up.iter().filter(|&&c| c == i as i8).count();
+                let total = w.hands[0][i] as usize
+                    + w.hands[1][i] as usize
+                    + w.pile[i] as usize
+                    + w.discard[i] as usize
+                    + w.hidden_discards[0][i] as usize
+                    + w.hidden_discards[1][i] as usize
+                    + face_up;
+                assert_eq!(total, 2, "island {i}");
+            }
+            let hidden0: u8 = w.hidden_discards[0].iter().sum();
+            assert_eq!(hidden0, real.hidden_discards[0].iter().sum::<u8>());
+        }
+        // Otherwise the checks above could not tell the sampled opponent
+        // cards from the real ones.
+        assert!(opponent_differs > 0);
+        assert!(root_differs > 0);
+        assert!(root_draws.len() > 1);
+    }
+
+    /// The flow cache changes no result for a seed.
+    #[test]
+    fn ov_cache_keeps_results() {
+        let mut p = params(true, false);
+        p.ov = 0.5;
+        p.nst = 2;
+        p.iterations = 2000;
+        // About a third of the sampled histories here are distinct, and
+        // they differ in the opponent's cards.
+        let (state, entries) = replay(&random_history(0, 24)).unwrap();
+        let run = |limit: usize| {
+            let mut searcher = Searcher::new(&p, 13);
+            searcher.ov_cache_limit = limit;
+            let outcome = searcher.search(&state, &entries).unwrap();
+            let cached = searcher.ov_flows.len();
+            let trees = [snapshot(&searcher.trees[0]), snapshot(&searcher.trees[1])];
+            ((outcome.action, outcome.root), trees, cached)
+        };
+        let (cached, uncached) = (run(OV_CACHE_BYTES), run(0));
+        assert!(cached.2 > 0 && uncached.2 == 0);
+        // 62 opponent-view blocks, so some hit the cache.
+        assert!(cached.2 < 62, "{} distinct histories", cached.2);
+        assert_eq!((cached.0, cached.1), (uncached.0, uncached.1));
     }
 }
