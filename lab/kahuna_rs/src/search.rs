@@ -11,6 +11,21 @@
 //! player's observations, walked in lockstep over one determinized world.
 //! The player to move selects in its own tree; the other tree follows.
 //!
+//! With `Params::ov` > 0 (on top of `mo`, #37) the opponent's tree stops
+//! learning from worlds that hold the root player's real hand. A share `ov`
+//! of world blocks are opponent-view worlds: a world sampled from the root
+//! player's view as usual, whose cards hidden from the opponent (the root
+//! player's hand and face-down discards, and so the pile) are then redrawn
+//! from the opponent's view of that world's history. Iterations over these
+//! grow only the opponent's tree, with the root player moving by the
+//! rollout policy; the other iterations grow only the root player's tree,
+//! with the opponent's moves read from its tree without changing it
+//! (`Searcher::tree_choice`). Each kind keeps its own MAST and N-gram
+//! statistics. Block `b` (iterations `b * resample_every` onward) is
+//! opponent-view when `floor((b + 1) * ov) > floor(b * ov)`, which spreads
+//! exactly `floor(n * ov)` of the first `n` blocks evenly and draws no
+//! randomness. `ov = 0` runs the original iteration unchanged.
+//!
 //! With `Params::cheat` (a diagnostic) every iteration starts from the true
 //! state, both hands included, and the single tree is keyed by an
 //! omniscient viewer, so no key is masked.
@@ -18,7 +33,9 @@
 use std::time::{Duration, Instant};
 
 use crate::determinize::{compile, resample};
-use crate::engine::{Entry, Reason, State, DISCARD_BASE, FACEUP_BASE, NUM_ACTIONS, NUM_ISLANDS};
+use crate::engine::{
+    replay, Entry, Reason, State, DISCARD_BASE, FACEUP_BASE, NUM_ACTIONS, NUM_ISLANDS,
+};
 use crate::eval::{evaluate, logit, NUM_FEATURES};
 use crate::nn::Net;
 use crate::rng::Rng;
@@ -65,6 +82,29 @@ pub struct Params {
     /// mean of (previous player action, action) once that pair has at least
     /// `nst` samples. 0 turns it off.
     pub nst: u32,
+    /// Share of world blocks that are opponent-view worlds (needs `mo`).
+    pub ov: f64,
+}
+
+impl Params {
+    /// Rejects combinations the search does not support.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mo && self.cheat {
+            return Err("mo and cheat cannot be combined".into());
+        }
+        if !(0.0..=1.0).contains(&self.ov) {
+            return Err(format!("ov must be in [0, 1], got {}", self.ov));
+        }
+        if self.ov > 0.0 && !self.mo {
+            return Err("ov needs mo".into());
+        }
+        Ok(())
+    }
+
+    /// Whether world block `block` is an opponent-view block.
+    fn opponent_view(&self, block: u64) -> bool {
+        ((block + 1) as f64 * self.ov).floor() > (block as f64 * self.ov).floor()
+    }
 }
 
 /// MAST keys per player: one per action, then one per island for face-up
@@ -134,6 +174,11 @@ pub struct Searcher<'a> {
     /// (sum, count) per (previous MAST key, MAST key), `MAST_KEYS` squared
     /// when `nst` is on, else empty.
     pairs: Vec<(f64, u32)>,
+    /// The MAST and N-gram statistics of the iteration kind not running,
+    /// swapped with `mast` and `pairs` when the kind changes; empty unless
+    /// `ov` > 0.
+    idle_mast: Vec<(f64, u32)>,
+    idle_pairs: Vec<(f64, u32)>,
     paths: [Vec<u32>; 2],
     played: Vec<u16>,
     /// Indices into `pairs` seen in this iteration's rollout.
@@ -162,6 +207,8 @@ impl<'a> Searcher<'a> {
             } else {
                 Vec::new()
             },
+            idle_mast: Vec::new(),
+            idle_pairs: Vec::new(),
             paths: [Vec::new(), Vec::new()],
             played: Vec::new(),
             played_pairs: Vec::new(),
@@ -397,6 +444,95 @@ impl<'a> Searcher<'a> {
         (action, child, expanded)
     }
 
+    /// The opponent's move at `node` of its own tree `tree`, read without
+    /// changing the tree: sampled in proportion to the children's visits
+    /// (the opponent's own selection frequencies) when every legal action
+    /// has a child. An untried legal action would be the opponent's next
+    /// expansion, which this tree has not evaluated, so then the rollout
+    /// policy chooses instead. Records the MAST key like a tree move.
+    fn tree_choice(&mut self, tree: usize, node: u32, s: &State) -> u8 {
+        let legal = s.legal_actions();
+        let legal = legal.as_slice();
+        let mut visits = [0u32; NUM_ACTIONS];
+        for (i, &a) in legal.iter().enumerate() {
+            match self.child(tree, node, player_key(s.to_move, a, tree as u8)) {
+                // Every node is on the path that created it, so visits >= 1.
+                Some(child) => visits[i] = self.trees[tree][child as usize].visits,
+                None => return self.pick(s),
+            }
+        }
+        let total: u64 = visits[..legal.len()].iter().map(|&v| v as u64).sum();
+        let mut threshold = self.rng.below(total as usize) as u64;
+        let mut i = 0;
+        while threshold >= visits[i] as u64 {
+            threshold -= visits[i] as u64;
+            i += 1;
+        }
+        let a = legal[i];
+        let k = self.mast_key(s, a);
+        self.played.push(k);
+        a
+    }
+
+    /// One iteration under `ov` > 0 in which only `learner`'s tree grows:
+    /// the learner selects in it and it follows chance and the other
+    /// player's moves. With the root player learning, the opponent's moves
+    /// come from its tree read-only (`tree_choice`) until the walk leaves
+    /// it, then from the rollout policy. With the opponent learning (an
+    /// opponent-view world), the root player's moves come from the rollout
+    /// policy, since its hand there is not its real one.
+    fn iterate_split(&mut self, world: &State, learner: usize) {
+        let other = 1 - learner;
+        let mut s = world.clone();
+        let mut node = 0u32;
+        // The other tree's node while the read-only walk stays on it.
+        let mut other_node = (learner == self.me as usize).then_some(0u32);
+        self.paths[0].clear();
+        self.paths[1].clear();
+        self.played.clear();
+        self.played_pairs.clear();
+        // Only consecutive rollout-policy moves form N-gram pairs.
+        self.prev = None;
+        let mut expanded = false;
+        while !s.is_terminal() && !expanded {
+            if s.is_pending() {
+                let keys = sample_chance(&mut s, &mut self.rng);
+                let (child, new) = self.follow(learner, node, keys[learner], CHANCE);
+                expanded = new;
+                self.paths[learner].push(child);
+                node = child;
+                other_node = other_node.and_then(|n| self.child(other, n, keys[other]));
+                continue;
+            }
+            let mover = s.to_move;
+            let action = if mover as usize == learner {
+                let (action, child, new) = self.select(learner, node, &s, mover);
+                expanded = new;
+                self.paths[learner].push(child);
+                node = child;
+                let k = self.mast_key(&s, action);
+                self.played.push(k);
+                self.prev = None;
+                action
+            } else {
+                let action = match other_node {
+                    Some(n) => self.tree_choice(other, n, &s),
+                    None => self.pick(&s),
+                };
+                let key = player_key(mover, action, learner as u8);
+                let (child, new) = self.follow(learner, node, key, mover as i8);
+                expanded = new;
+                self.paths[learner].push(child);
+                node = child;
+                action
+            };
+            let key = player_key(mover, action, other as u8);
+            other_node = other_node.and_then(|n| self.child(other, n, key));
+            s.apply_player(action as u16);
+        }
+        self.finish(s);
+    }
+
     fn iterate(&mut self, world: &State) {
         let me = self.me as usize;
         let mo = self.p.mo;
@@ -480,6 +616,18 @@ impl<'a> Searcher<'a> {
         }
     }
 
+    /// The world `history` (a world sampled from the root player's view)
+    /// with every card hidden from the opponent redrawn from the
+    /// opponent's posterior given that world's log, so the opponent's
+    /// cards keep their sampled values.
+    fn opponent_view_world(&mut self, history: &[i64]) -> Result<State, String> {
+        let opponent = 1 - self.me as usize;
+        let (_, entries) = replay(history)?;
+        let flow = compile(&entries, opponent);
+        let mut scratch = Vec::with_capacity(entries.len());
+        resample(&entries, &flow, opponent, &mut self.rng, &mut scratch)
+    }
+
     /// Searches the decision at the end of `history` (a player, not chance,
     /// to move) and returns the most-visited legal action, ties at random.
     pub fn search(&mut self, state: &State, entries: &[Entry]) -> Result<Outcome, String> {
@@ -504,21 +652,45 @@ impl<'a> Searcher<'a> {
             .p
             .seconds
             .map(|s| Instant::now() + Duration::from_secs_f64(s));
-        if self.p.mo && self.p.cheat {
-            return Err("mo and cheat cannot be combined".into());
+        self.p.validate()?;
+        let split = self.p.ov > 0.0;
+        if split && self.idle_mast.is_empty() {
+            self.idle_mast = self.mast.clone();
+            self.idle_pairs = self.pairs.clone();
         }
+        self.idle_mast.iter_mut().for_each(|m| *m = (0.0, 0));
+        self.idle_pairs.iter_mut().for_each(|m| *m = (0.0, 0));
         // With `cheat` every iteration starts from the true state.
         let flow = (!self.p.cheat).then(|| compile(entries, me as usize));
         let mut scratch = Vec::with_capacity(entries.len());
         let mut world = state.clone();
+        // Whether the current block is opponent-view, and whether `mast`
+        // and `pairs` hold the opponent-view statistics.
+        let mut opponent_view = false;
+        let mut swapped = false;
         let mut i = 0u64;
         while i < self.p.iterations {
             if let Some(flow) = &flow {
                 if i.is_multiple_of(self.p.resample_every) {
                     world = resample(entries, flow, me as usize, &mut self.rng, &mut scratch)?;
+                    opponent_view = split && self.p.opponent_view(i / self.p.resample_every);
+                    if opponent_view {
+                        world = self.opponent_view_world(&scratch)?;
+                    }
+                    if opponent_view != swapped {
+                        std::mem::swap(&mut self.mast, &mut self.idle_mast);
+                        std::mem::swap(&mut self.pairs, &mut self.idle_pairs);
+                        swapped = opponent_view;
+                    }
                 }
             }
-            self.iterate(&world);
+            if !split {
+                self.iterate(&world);
+            } else if opponent_view {
+                self.iterate_split(&world, 1 - me as usize);
+            } else {
+                self.iterate_split(&world, me as usize);
+            }
             i += 1;
             if let Some(deadline) = deadline {
                 if Instant::now() >= deadline {
@@ -558,7 +730,7 @@ impl<'a> Searcher<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::replay;
+    use crate::engine::{replay, DRAW_BLIND};
 
     /// A history of random play ending at a player decision with a choice.
     fn random_history(seed: u64, plies: usize) -> Vec<i64> {
@@ -605,6 +777,7 @@ mod tests {
             cheat,
             mast_island: false,
             nst: 0,
+            ov: 0.0,
         }
     }
 
@@ -778,6 +951,134 @@ mod tests {
             }
         }
         assert!(opponent_draws > 0);
+    }
+
+    #[test]
+    fn ov_needs_mo_and_a_share() {
+        let (state, entries) = replay(&random_history(3, 20)).unwrap();
+        for (mo, cheat, ov) in [
+            (false, false, 0.5),
+            (false, true, 0.5),
+            (true, false, -0.1),
+            (true, false, 1.5),
+            (true, false, f64::NAN),
+        ] {
+            let mut p = params(mo, cheat);
+            p.ov = ov;
+            assert!(p.validate().is_err(), "mo={mo} cheat={cheat} ov={ov}");
+            assert!(Searcher::new(&p, 3).search(&state, &entries).is_err());
+        }
+        let mut p = params(true, false);
+        p.ov = 1.0;
+        assert!(p.validate().is_ok());
+    }
+
+    /// Visits and summed rewards per node: what a tree has learned.
+    fn snapshot(tree: &[Node]) -> Vec<(u32, u64)> {
+        tree.iter()
+            .map(|n| (n.visits, n.reward.to_bits()))
+            .collect()
+    }
+
+    /// The first `n` blocks hold exactly floor(n * ov) opponent-view
+    /// blocks. Each kind of iteration grows only its learner's tree and
+    /// keeps its own MAST statistics.
+    #[test]
+    fn ov_iterations_grow_one_tree_each() {
+        let (state, entries) = replay(&random_history(5, 24)).unwrap();
+        let me = state.to_move as usize;
+        let mut p = params(true, false);
+        for ov in [0.3, 0.5] {
+            p.ov = ov;
+            let blocks = (0..200).filter(|&b| p.opponent_view(b)).count();
+            assert_eq!(blocks, (200.0 * ov).floor() as usize);
+        }
+        let root_visits = |s: &Searcher, t: usize| -> u64 {
+            let tree = &s.trees[t];
+            tree[0]
+                .children
+                .iter()
+                .map(|&(_, c)| tree[c as usize].visits as u64)
+                .sum()
+        };
+        let mut searcher = Searcher::new(&p, 5);
+        searcher.search(&state, &entries).unwrap();
+        let normal = (0..p.iterations)
+            .filter(|i| !p.opponent_view(i / p.resample_every))
+            .count() as u64;
+        assert_eq!(root_visits(&searcher, me), normal);
+        assert_eq!(root_visits(&searcher, 1 - me), p.iterations - normal);
+        // More iterations of one kind leave the other tree as it was.
+        let flow = compile(&entries, me);
+        let mut history = Vec::new();
+        let mut rng = Rng::new(9);
+        for learner in [me, 1 - me] {
+            let before = snapshot(&searcher.trees[1 - learner]);
+            for _ in 0..50 {
+                let mut world = resample(&entries, &flow, me, &mut rng, &mut history).unwrap();
+                if learner != me {
+                    world = searcher.opponent_view_world(&history).unwrap();
+                }
+                searcher.iterate_split(&world, learner);
+            }
+            assert_eq!(snapshot(&searcher.trees[1 - learner]), before);
+        }
+        // Both kinds collected MAST statistics, in separate sets; with
+        // ov = 1 the root player's set stays empty.
+        let samples = |m: &[(f64, u32)]| m.iter().map(|x| x.1 as u64).sum::<u64>();
+        searcher.search(&state, &entries).unwrap();
+        assert!(samples(&searcher.mast) > 0 && samples(&searcher.idle_mast) > 0);
+        p.ov = 1.0;
+        let mut searcher = Searcher::new(&p, 5);
+        searcher.search(&state, &entries).unwrap();
+        assert_eq!(root_visits(&searcher, me), 0);
+        assert!(samples(&searcher.mast) > 0);
+        assert_eq!(samples(&searcher.idle_mast), 0);
+    }
+
+    /// A position after the opponent (player 0) spent its dealt cards
+    /// openly and took two face-up cards, so the root player knows its hand
+    /// exactly; the root player's hand is `deal` then `draw`, all blind.
+    fn known_opponent_hand(deal: [i64; 3], draw: i64) -> (State, Vec<Entry>) {
+        let mut history = vec![0, 1, 2];
+        history.extend(deal);
+        history.extend([9, 10, 11]);
+        let faceup = FACEUP_BASE as i64;
+        // Bridges (0, 1), (1, 2) and (2, 5) on cards 0, 1 and 2, then take 9.
+        history.extend([0, 3, 7, faceup, 10]);
+        history.extend([DRAW_BLIND as i64, draw]);
+        history.extend([faceup + 1, 11]);
+        let (state, entries) = replay(&history).unwrap();
+        assert_eq!(state.to_move, 1);
+        (state, entries)
+    }
+
+    /// The opponent's tree must not depend on which of two hands the root
+    /// player holds when the opponent cannot tell them apart. Here the root
+    /// player's posterior over the opponent's cards is also the same for
+    /// both hands, and its sampler draws the same randomness, so with
+    /// `ov = 1` (no iteration whose randomness depends on the real hand)
+    /// the opponent's trees match exactly for the same seed. Without `ov`
+    /// they differ.
+    #[test]
+    fn opponent_tree_ignores_the_hidden_hand() {
+        let a = known_opponent_hand([3, 4, 5], 3);
+        let b = known_opponent_hand([6, 7, 8], 6);
+        let mut p = params(true, false);
+        p.iterations = 2000;
+        let tree = |p: &Params, (state, entries): &(State, Vec<Entry>)| {
+            let mut searcher = Searcher::new(p, 11);
+            searcher.search(state, entries).unwrap();
+            let tree = &searcher.trees[0];
+            let nodes: Vec<_> = tree.iter().map(|n| (n.children.clone(), n.avail)).collect();
+            (snapshot(tree), nodes)
+        };
+        assert_ne!(tree(&p, &a), tree(&p, &b));
+        p.ov = 1.0;
+        let (ta, tb) = (tree(&p, &a), tree(&p, &b));
+        // The opponent's replies to the root player's first moves are in.
+        assert!(ta.0.len() > 500, "{}", ta.0.len());
+        assert_eq!(ta, tb);
     }
 
     #[test]

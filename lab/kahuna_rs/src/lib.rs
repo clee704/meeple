@@ -54,7 +54,11 @@ fn ints<T: Copy + Into<i64>>(xs: &[T]) -> Vec<i64> {
 /// a diagnostic; it cannot be combined with `mo`. `mast_island=True` keys
 /// MAST's face-up draws by the island in the slot. `nst=N` (0 off) adds
 /// N-gram selection: rollouts average an action's MAST mean with that of
-/// (previous player action, action) once the pair has N samples. `leaf="nn"` needs
+/// (previous player action, action) once the pair has N samples. `ov=F`
+/// (0 off, needs `mo`) plays a share F of world blocks as opponent-view
+/// worlds, which redraw the root player's hidden cards from the opponent's
+/// view and train only the opponent's tree (#37); `ov=1` leaves the root
+/// player's tree empty, so it suits tests only. `leaf="nn"` needs
 /// `nn_sizes` (layer widths, input first) and `nn_weights` (each layer's
 /// PyTorch weight, row-major, then its bias, as one flat list).
 #[pyclass(frozen, name = "Searcher")]
@@ -69,7 +73,7 @@ impl PySearcher {
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
         leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false,
-        mast_island=false, nst=0, nn_sizes=None, nn_weights=None
+        mast_island=false, nst=0, ov=0.0, nn_sizes=None, nn_weights=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -89,6 +93,7 @@ impl PySearcher {
         cheat: bool,
         mast_island: bool,
         nst: u32,
+        ov: f64,
         nn_sizes: Option<Vec<usize>>,
         nn_weights: Option<Vec<f32>>,
     ) -> PyResult<Self> {
@@ -113,31 +118,29 @@ impl PySearcher {
         if resample_every == 0 {
             return Err(err("resample_every must be at least 1".into()));
         }
-        if mo && cheat {
-            return Err(err("mo and cheat cannot be combined".into()));
-        }
         let coef = coefficients(coef)?;
-        Ok(PySearcher {
-            params: Params {
-                iterations,
-                seconds,
-                c,
-                random_rollout,
-                rollout_plies,
-                eval_scale,
-                margin_weight,
-                resample_every,
-                mast_eps,
-                leaf,
-                coef,
-                intercept,
-                nn,
-                mo,
-                cheat,
-                mast_island,
-                nst,
-            },
-        })
+        let params = Params {
+            iterations,
+            seconds,
+            c,
+            random_rollout,
+            rollout_plies,
+            eval_scale,
+            margin_weight,
+            resample_every,
+            mast_eps,
+            leaf,
+            coef,
+            intercept,
+            nn,
+            mo,
+            cheat,
+            mast_island,
+            nst,
+            ov,
+        };
+        params.validate().map_err(err)?;
+        Ok(PySearcher { params })
     }
 
     /// Searches the decision after `history` and returns (action,

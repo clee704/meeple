@@ -109,6 +109,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-island",
             "nn4-search-20k-c2-nst4",
             "nn4-search-20k-c2-mast0.25-island-nst4",
+            "nn4-search-20k-c2-mo-ov0.5-mast0.25-nst4",
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
