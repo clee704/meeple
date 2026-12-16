@@ -601,7 +601,8 @@ steeply with time past 0.25 s, so a faster engine buys strength directly.
 A Linux wheel built for x86-64-v3 (`lab/kahuna_rs/README.md`, Build) runs
 faster on the server. In 24 seeded games of
 `nn4-search-20k-c2-mast0.25-nst4-exact` against itself, run twice with each
-wheel, it took 0.099 s per call against 0.118 s and chose the same moves.
+wheel, it took 0.099 s per decision against 0.118 s and chose the same
+moves.
 
 ### LLM player
 

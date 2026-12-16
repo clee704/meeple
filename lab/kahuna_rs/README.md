@@ -58,17 +58,18 @@ rustup target add x86_64-unknown-linux-gnu
 uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-gnu -o wheels
 ```
 
-The Linux wheel runs on any x86_64 CPU. If the Linux machine supports
-x86-64-v3 (AVX2 and FMA), export this before building, and before
+The Linux wheel runs on any x86_64 CPU. If the CPU that will run it supports
+x86-64-v3 (AVX2 and FMA), export this before the Linux build above, or before
 `python3 -m lab.builds prepare`; in one test, search then took 16% less time
-per move. On such a machine, `/lib64/ld-linux-x86-64.so.2 --help` lists
-`x86-64-v3 (supported, searched)`.
+per decision. With glibc 2.33 or later, `/lib64/ld-linux-x86-64.so.2 --help`
+lists `x86-64-v3 (supported, searched)` on such a CPU.
 
 ```bash
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=x86-64-v3"
 ```
 
-That wheel fails on a CPU without AVX2.
+That wheel crashes with an illegal-instruction error on a CPU without
+x86-64-v3.
 
 The wheels (abi3, Python 3.9 and later) land in the gitignored `wheels/`.
 Every build reuses their file names, and uv caches an install by file name,
