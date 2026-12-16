@@ -74,19 +74,21 @@ agents need the Linux wheel, synced because `wheels/` is gitignored):
 
 To play a version from an older commit C against today's code (e.g. the old
 sampler against the exact one), build C once into the gitignored
-`lab/builds/C/` (its tree and its Mac and Linux wheels) and append `@C` to a
-name or spec. That side runs from C's sources and wheel in a subprocess and is
-named by the sampler of C's wheel: `-exact` if it reports this code's
-`SAMPLER`, the old sampler's name if it reports no marker. So
-`nn4-search-20k-c2-mast0.25-nst4@dc12b4f` is rated as
+`lab/builds/C/` (its tree, its wheel for this machine, and one wheel per other
+`--target`) and append `@C` to a name or spec. That side runs from C's sources
+and wheel in a subprocess and is named by the sampler of C's wheel: `-exact`
+if it reports this code's `SAMPLER`, the old sampler's name if it reports no
+marker. So `nn4-search-20k-c2-mast0.25-nst4@dc12b4f` is rated as
 `nn4-search-20k-c2-mast0.25-nst4`. A spec gets a name only if it is that
 name's canonical spec (`python -m lab.versions NAME` prints it), since C's
 build fills in omitted settings with C's defaults and files: so
 `rs:iterations=200@C` plays unrated. `prepare` refuses commits that contain
 0af4e09 but not fad95a6, whose wheels sample exactly without reporting
-`SAMPLER`, and fails when the Mac wheel it built does not import, as 3b8cd13's
-does not. A build stops at the first action C's engine rejects. Build seats
-play only in `lab.tournament`. On the server, add `--sync lab/builds`.
+`SAMPLER`, and fails when the wheel it built for this machine does not import,
+as 3b8cd13's macOS wheel does not. A build stops at the first action C's
+engine rejects. Build seats play only in `lab.tournament`. To play a build on
+the Linux server, prepare it with `--target x86_64-unknown-linux-gnu` and add
+`--sync lab/builds`.
 
     python3 -m lab.builds prepare dc12b4f
     uv run --no-project --python 3.14 --reinstall-package kahuna-rs \
@@ -630,6 +632,12 @@ limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
 workers on the Mac: 139-60-1, score 0.70 (0.63-0.76). Strength still rises
 steeply with time past 0.25 s, so a faster engine buys strength directly.
+
+A Linux wheel built for x86-64-v3 (`lab/kahuna_rs/README.md`, Build) runs
+faster on the server. In 24 seeded games of
+`nn4-search-20k-c2-mast0.25-nst4-exact` against itself, run twice with each
+wheel, it took 0.099 s per decision against 0.118 s and chose the same
+moves.
 
 ### LLM player
 
