@@ -607,7 +607,7 @@ limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
 | 200k, c=4 | 20k, c=2 | 199-199-2 | 0.500 (0.451-0.549) | 1.26, 0.12 |
 | 200k, c=4, cheat | 20k, c=2, cheat | 215-185-0 | 0.537 (0.489-0.586) | 1.21, 0.11 |
 
-- Ten times more search gains nothing with hidden cards and little with
+- Ten times more search ties with hidden cards and gains little with
   both hands visible. The rows differ by 0.037 (95% interval about -0.03
   to +0.11), so seeing both hands adds at most about 0.1 to what deeper
   search gains, and 400 games cannot tell whether it adds anything. As
