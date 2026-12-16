@@ -74,7 +74,7 @@ agents need the Linux wheel, synced because `wheels/` is gitignored):
 
 To play a version from an older commit C against today's code (e.g. the old
 sampler against the exact one), build C once into the gitignored
-`lab/builds/C/` (its tree, its wheel for this machine, and one wheel per
+`lab/builds/C/` (its tree, its wheel for this machine, and one wheel per other
 `--target`) and append `@C` to a name or spec. That side runs from C's sources
 and wheel in a subprocess and is named by the sampler of C's wheel: `-exact`
 if it reports this code's `SAMPLER`, the old sampler's name if it reports no

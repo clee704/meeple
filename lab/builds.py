@@ -18,8 +18,8 @@ build's wheel, which `lab.tournament` reads to name the side;
 `lab.versions.name` names X only if X is a canonical spec. `prepare` refuses
 commits that contain 0af4e09 but not fad95a6: their wheels sample exactly and
 report `EXACT_SAMPLER` alone or no marker, so no agent of theirs can be named.
-To play a build on another machine, prepare it with that machine's `--target`
-and copy `lab/builds/` there along with today's wheels.
+To play a build on a machine with another target triple, prepare it with that
+triple as `--target` and copy `lab/builds/` there along with today's wheels.
 """
 
 import argparse
