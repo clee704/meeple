@@ -613,18 +613,17 @@ limits deeper search, the current agent's settings (`leaf-v4-search.bin`,
   search gains, and 400 games cannot tell whether it adds anything. As
   with the fitted leaf ("Cheat diagnostic"), hidden information does not
   explain why search past 20,000 iterations gains little.
-- Calibration shows no effect either. The mean reward of the most-visited
-  root action minus the game's result (+1, -1 or 0) is +0.081 for A and
-  +0.015 for B without `cheat`, and +0.011 and +0.077 with it, each with a
-  95% interval of about ±0.06 (about 22,000 decisions in 400 games per
-  side; decisions in one game share its result). Older logs show the same
-  spread with and without `cheat` (#37), so these values alone cannot
-  isolate the opponent's knowledge. Against `cheat`, an opponent that knew
-  too much should lower both sides' values; here A's is 0.070 higher and
-  B's 0.062 lower, each ±0.09.
-- So the search's opponent seeing the root player's hand has no cost that
-  400 games can detect, and resampling that hand from the opponent's view
-  is deferred.
+- Calibration cannot settle it. The mean reward of the most-visited root
+  action minus the game's result (+1, -1 or 0) is +0.081 for A and +0.015
+  for B without `cheat`, and +0.011 and +0.077 with it, each with a 95%
+  interval of about ±0.06 (about 22,000 decisions in 400 games per side;
+  decisions in one game share its result). In older logs, with and without
+  `cheat`, the side that scored lower overestimated its result by about
+  0.1 (#37), so these values cannot separate the opponent's knowledge from
+  that bias.
+- So the search's opponent seeing the root player's hand has no cost to
+  deeper search that 400 games can detect, and resampling that hand from
+  the opponent's view is deferred.
 
 ### Time scaling
 
@@ -716,8 +715,8 @@ play may have no simple rule.
    inference in determinizations. Sampling the root player's hand from the
    opponent's view for the opponent's tree (#37) is deferred: the
    search's opponent sees that hand, but the 200,000-iteration test found
-   no measurable cost ("Hidden information at 200,000 iterations"). The
-   sampler draws the
+   no measurable cost to deeper search ("Hidden information at 200,000
+   iterations"). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
