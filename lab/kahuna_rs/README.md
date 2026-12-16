@@ -46,23 +46,34 @@ net scores each newly expanded node directly.
 ## Build
 
 Needs rustup's toolchain in `~/.cargo/bin`; maturin runs through uvx. From
-this directory:
+this directory, build the wheel for this machine:
 
 ```bash
 export PATH=$HOME/.cargo/bin:$PATH
-# macOS (arm64). Chained fixups work around the Xcode linker (ld-27106) leaving
-# the string table misaligned, which dyld rejects on import.
-uvx maturin build --release -o wheels -- -C link-arg=-Wl,-fixup_chains
-# Linux x86_64 for the server, which has no Rust toolchain
+uvx maturin build --release -o wheels
+```
+
+On macOS, append `-- -C link-arg=-Wl,-fixup_chains`: chained fixups work
+around the Xcode linker (ld-27106) leaving the string table misaligned, which
+dyld rejects on import.
+
+For a machine without a Rust toolchain, cross-compile its wheel with zig and
+its Rust target triple, for example Linux x86_64:
+
+```bash
 rustup target add x86_64-unknown-linux-gnu
 uvx --with ziglang maturin build --release --zig --target x86_64-unknown-linux-gnu -o wheels
 ```
 
-The Linux wheel runs on any x86_64 CPU. If the CPU that will run it supports
-x86-64-v3 (AVX2, FMA, BMI2 and others), export this before the Linux build
-above, or before `python3 -m lab.builds prepare`, which builds an older
-commit's wheels (`lab/NOTES.md`, Running); in one test, search then took 16%
-less time per decision. With glibc 2.33 or later,
+`python3 -m lab.builds prepare COMMIT` builds an older commit's wheels the
+same way (`lab/NOTES.md`, Running): one for this machine, and one more for
+each `--target TRIPLE`.
+
+Cargo's own settings, such as `RUSTFLAGS` or a `[target.<triple>]` table in
+`~/.cargo/config.toml`, apply to these builds. A Linux x86_64 wheel runs on
+any x86_64 CPU by default. If the CPU that will run it supports x86-64-v3
+(AVX2, FMA, BMI2 and others), export this before building; in one test,
+search then took 16% less time per decision. With glibc 2.33 or later,
 `/lib64/ld-linux-x86-64.so.2 --help` lists `x86-64-v3 (supported, searched)`
 on such a CPU.
 

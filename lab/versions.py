@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from lab.builds import split_build
+from lab.builds import HOST_BUILD, WHEEL, split_build
 
 # `RSAgent` defaults (lab/rs_agent.py), in the order options appear in names,
 # with their name tags.
@@ -111,7 +111,6 @@ OPTION_COMMITS = {
 
 # Relative `nn=` paths are relative to the repo root, where lab commands run.
 ROOT = Path(__file__).resolve().parent.parent
-MAC_WHEEL = "lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl"
 
 
 def _num(value: str):
@@ -255,10 +254,10 @@ def main():
     git worktree add /tmp/kahuna-{c} {c}
     cd /tmp/kahuna-{c}/lab/kahuna_rs
     export PATH=$HOME/.cargo/bin:$PATH
-    uvx maturin build --release -o wheels -- -C link-arg=-Wl,-fixup_chains
+    {" ".join(HOST_BUILD)}
     cd ../..
     uv run --no-project --python 3.14 --reinstall-package kahuna-rs \\
-        --with {MAC_WHEEL} \\
+        --with lab/kahuna_rs/wheels/{WHEEL} \\
         python -m lab.tournament '{s}' greedy --games 100
   The result line lands in the worktree's lab/results/; copy it back.
 """)

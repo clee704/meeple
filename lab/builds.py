@@ -1,39 +1,53 @@
 """Builds of older commits, so their agents can play today's in `lab.tournament`.
 
-    python3 -m lab.builds prepare COMMIT
+    python3 -m lab.builds prepare COMMIT [--target TRIPLE]...
 
 `prepare` extracts the commit's tree (`git archive`) into the gitignored
-`lab/builds/<short commit>/`, builds its kahuna_rs wheels there for macOS arm64
-and Linux x86_64 (lab/kahuna_rs/README.md), removes Cargo's `target/`, checks
-that the wheel for this OS imports, and writes `BUILD.json` with the full
-commit. The agent spec `X@<short commit>`
-then plays X from that build: `BuildAgent` starts this file as a script in a
-uv environment with the build's wheel for this OS, with cwd and sys.path at
-the build's tree, and asks it for moves over JSON lines. As a script this
-file imports only the stdlib and the build's own `lab.tournament` and engine,
-so it serves trees older than itself, as long as the engine's actions and
-`make_agent(spec)` keep their meaning. `sampler(C)` reports the `SAMPLER`
-and `EXACT_SAMPLER` of the build's wheel, which `lab.tournament` reads to
-name the side; `lab.versions.name` names X only if X is a canonical spec.
-`prepare` refuses commits that contain 0af4e09 but not fad95a6: their
-wheels sample exactly and report `EXACT_SAMPLER` alone or no marker, so no
-agent of theirs can be named. On the server, sync the builds as well as
-today's wheels (`--sync lab/builds`).
+`lab/builds/<short commit>/`, builds there a kahuna_rs wheel for this machine
+and one for each Rust target triple given with `--target`, cross-compiled with
+zig (lab/kahuna_rs/README.md, Build), removes Cargo's `target/`, checks that
+this machine's wheel imports, and writes `BUILD.json` with the full commit.
+The agent spec `X@<short commit>` then plays X from that build: `BuildAgent`
+starts this file as a script in a uv environment with the build's wheel for
+this machine, with cwd and sys.path at the build's tree, and asks it for moves
+over JSON lines. As a script this file imports only the stdlib and the build's
+own `lab.tournament` and engine, so it serves trees older than itself, as long
+as the engine's actions and `make_agent(spec)` keep their meaning.
+`sampler(C)` reports the `SAMPLER` and `EXACT_SAMPLER` of the build's wheel,
+which `lab.tournament` reads to name the side; `lab.versions.name` names X
+only if X is a canonical spec. `prepare` refuses commits that contain 0af4e09
+but not fad95a6: their wheels sample exactly and report `EXACT_SAMPLER` alone
+or no marker, so no agent of theirs can be named. To play a build on another
+machine, prepare it with that machine's `--target` and copy `lab/builds/`
+there along with today's wheels.
 """
 
+import argparse
 import json
 import os
+import platform
 import random
 import re
 import shutil
 import subprocess
 import sys
 import traceback
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILDS = ROOT / "lab" / "builds"
-WHEEL = "*macosx*_arm64.whl" if sys.platform == "darwin" else "*manylinux*_x86_64*.whl"
+# The wheel for this machine: maturin's platform tag names the OS (macosx,
+# manylinux or musllinux, win) and ends with the CPU.
+_OS = {"darwin": "macosx", "win32": "win"}.get(sys.platform, sys.platform)
+WHEEL = f"*{_OS}*_{platform.machine().lower()}.whl"
+MATURIN = ["maturin", "build", "--release", "-o", "wheels"]
+# The wheel for this machine, from lab/kahuna_rs/ (README.md, Build): on
+# macOS, chained fixups work around the Xcode linker.
+HOST_BUILD = ["uvx", *MATURIN]
+if sys.platform == "darwin":
+    HOST_BUILD += ["--", "-C", "link-arg=-Wl,-fixup_chains"]
+
 # The first exact-sampler commit, and the first whose wheel reports `SAMPLER`
 # (`lab.versions.EXACT_COMMIT`; not imported, since a script imports only the stdlib).
 FIRST_EXACT, FIRST_SAMPLER = "0af4e09", "fad95a6"
@@ -204,8 +218,9 @@ def _contains(commit: str, ancestor: str) -> bool:
     return code.returncode == 0
 
 
-def prepare(rev: str) -> Path:
-    """Extract `rev` into `lab/builds/<short>/` and build its wheels there."""
+def prepare(rev: str, targets: Sequence[str] = ()) -> Path:
+    """Extract `rev` into `lab/builds/<short>/` and build there its wheel for
+    this machine and one for each Rust target triple in `targets`."""
     full = _git("rev-parse", "--verify", rev + "^{commit}")
     if _contains(full, FIRST_EXACT) and not _contains(full, FIRST_SAMPLER):
         raise SystemExit(
@@ -222,12 +237,8 @@ def prepare(rev: str) -> Path:
         raise SystemExit(f"git archive {full} failed")
     rs = tree / "lab" / "kahuna_rs"
     env = dict(os.environ, PATH=f"{Path.home()}/.cargo/bin:{os.environ['PATH']}")
-    build = ["maturin", "build", "--release", "-o", "wheels"]
-    # The commands of lab/kahuna_rs/README.md: macOS arm64, then Linux x86_64.
-    for cmd in (
-        ["uvx", *build, "--", "-C", "link-arg=-Wl,-fixup_chains"],
-        ["uvx", "--with", "ziglang", *build, "--zig", "--target", "x86_64-unknown-linux-gnu"],
-    ):
+    cross = [["uvx", "--with", "ziglang", *MATURIN, "--zig", "--target", t] for t in targets]
+    for cmd in [HOST_BUILD, *cross]:
         subprocess.run(cmd, cwd=rs, env=env, check=True)
     shutil.rmtree(rs / "target")  # Cargo's artifacts, most of the tree's size
     # The macOS linker workaround does not hold for every tree (3b8cd13's
@@ -243,11 +254,21 @@ def prepare(rev: str) -> Path:
 def main():
     if sys.argv[1:2] == ["serve"]:
         serve(sys.argv[2])
-    elif sys.argv[1:2] == ["prepare"] and len(sys.argv) == 3:
-        tree = prepare(sys.argv[2])
-        print(f"built {tree}; play its agents as X@{tree.name}")
-    else:
-        raise SystemExit(__doc__)
+        return
+    parser = argparse.ArgumentParser(prog="python3 -m lab.builds", description=__doc__)
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.add_argument("command", choices=["prepare"])
+    parser.add_argument("commit")
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=[],
+        metavar="TRIPLE",
+        help="also cross-compile a wheel for this Rust target, e.g. x86_64-unknown-linux-gnu",
+    )
+    args = parser.parse_args()
+    tree = prepare(args.commit, args.target)
+    print(f"built {tree}; play its agents as X@{tree.name}")
 
 
 if __name__ == "__main__":
