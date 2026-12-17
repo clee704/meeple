@@ -566,12 +566,33 @@ well as the match's, 1.8 standard errors less against `nn2-search-20k-c2`
 and 1.1 less against `nn1-20k-c2`. Neither is significant. A net that gains
 more against its parent than against older nets would look like this, but
 these games cannot tell that from chance. The ratings above include them.
-`lab.elo` prints its fit check after the table: on all games, a chi-squared
-of 9.5 on 11 degrees of freedom. The degrees of freedom count the cycles of
-played pairs, the only places where games can contradict the ratings.
-`lab.elo` lists the pairs whose standardized residual exceeds 2; the only
-one is the nn2 match above, at 2.02 (1.9 before the exact sampler's games
-below added a cycle through it).
+`lab.elo` prints its fit check after the table: on all rated games, a
+chi-squared of 12.3 on 14 degrees of freedom. The degrees of freedom count
+the cycles of played pairs, the only places where games can contradict the
+ratings. `lab.elo` lists the pairs whose standardized residual exceeds 2;
+the only one is the nn2 match above, at 2.02 (1.9 before the exact sampler's
+games below added a cycle through it).
+
+On 2026-12-16 four top-rated rollout settings played a round-robin with the
+exact sampler at 4d247ce, 1,200 games per pair, seeds 401 to 406 (logs
+`lab/selfplay/rr4-*.jsonl`): MAST eps 0.25 with `nst=4` (the play page's
+default), `nst=4` with the default MAST eps of 0.5, MAST eps 0.25 without
+N-grams, and MAST eps 0.25 with `nst=2`.
+
+| A | B | A score (95% CI) |
+|---|---|---|
+| mast0.25-nst4 | nst4 | 0.520 (0.491-0.548) |
+| mast0.25-nst4 | mast0.25 | 0.537 (0.509-0.566) |
+| mast0.25-nst4 | mast0.25-nst2 | 0.492 (0.464-0.521) |
+| nst4 | mast0.25 | 0.543 (0.515-0.571) |
+| nst4 | mast0.25-nst2 | 0.488 (0.460-0.516) |
+| mast0.25 | mast0.25-nst2 | 0.476 (0.448-0.505) |
+
+The three N-gram settings rate within 6 Elo of each other (2642 to 2648),
+and the setting without N-grams rates 21 to 27 below them (2621). The three
+cycles these games added raised the chi-squared from 9.5 on 11 degrees of
+freedom to 12.3 on 14, so the ratings still fit. The play page's default
+stays.
 
 ### Exact sampler
 
@@ -593,6 +614,44 @@ The direct match puts the exact sampler 13 Elo below the old one (-37 to
 scored 0.546 ("Elo"); neither difference is significant. The fit rates the
 exact agent 2648 against the old one's 2656. At 20,000 iterations, the old
 sampler's bias costs no measurable strength.
+
+### Opponent-view worlds
+
+Every sampled world holds the root player's real hand, so with `mo=1` the
+opponent's tree learns replies to cards it cannot see (#37). `ov=F` (needs
+`mo`) makes a share F of the 16-iteration world blocks opponent-view worlds:
+the sampler, run with the opponent as viewer over the sampled world's
+history, redraws the root player's hidden cards and keeps the opponent's.
+Only the opponent's tree learns in these blocks, and the root player moves
+by the rollout policy, since its hand there is not its real one. In the
+other blocks only the root player's tree learns; the opponent moves by its
+tree's visit counts where its tree has a child for every legal move, and
+otherwise by the rollout policy. MAST and N-gram statistics are kept apart
+for the two kinds of block. With `ov=0.5` each tree gets about half the
+iterations. A search caches the opponent-view sampler per history and stops
+adding to the cache once it holds 512 MiB. At 20,000 iterations with the
+heuristic leaf on the Mac, `ov=0.5` took a median 1.46 times as long as
+`ov=0` on 300 positions from logged games, and at most 0.15 s; a
+discard-heavy test history took 0.65 s against 0.04 s and peaked at 395 MiB.
+
+Matches on the server at b72127a, seeds 411 to 414 (logs
+`lab/selfplay/k37s4-*.jsonl`). "Current" is
+`nn4-search-20k-c2-mast0.25-nst4-exact`, or the same settings at 200,000
+iterations and c=4. Squash merges keep b72127a off master; it stays
+fetchable through the `feat/kahuna-opponent-worlds` branch, so keep it.
+
+| A | B | Games | A W-L-D | A score (95% CI) | s per decision, A / B |
+|---|---|---:|---|---|---|
+| 20k, c=2, `mo=1,ov=0.5` | current | 1,200 | 617-582-1 | 0.515 (0.486-0.543) | 0.154 / 0.110 |
+| 20k, c=2, `mo=1,ov=0.5` | 20k, c=2, `mo=1` | 1,200 | 709-489-2 | 0.592 (0.564-0.619) | 0.140 / 0.110 |
+| 200k, c=4, `mo=1,ov=0.5` | current, 200k, c=4 | 1,200 | 624-576-0 | 0.520 (0.492-0.548) | 1.44 / 1.16 |
+
+The 200,000-iteration row is two runs: 0.560 over the first 400 games and
+0.500 over 800 more. `ov=0.5` beats `mo=1` alone by 64 Elo, so it wins back
+what separate trees lose, but against the current single-tree agent it
+gains 10 Elo at 20,000 iterations and 14 at 200,000, neither significant,
+at 24 to 40% more time per decision. The play page's default stays without
+`ov`.
 
 ### Time scaling
 
@@ -687,10 +746,10 @@ play may have no simple rule.
    search settings are now tuned for v4.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
-   inference in determinizations, and sampling the root player's hand from
-   the opponent's view for the opponent's tree (#37: every sampled world
-   holds the root player's real hand, so the search's opponent plays as if
-   it sees that hand). The sampler draws the
+   inference in determinizations. Sampling the root player's hand from the
+   opponent's view for the opponent's tree (`ov`, #37) is built: it wins
+   back what separate trees lose but gains nothing significant over the
+   single tree ("Opponent-view worlds"). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
@@ -782,5 +841,7 @@ gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
 now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
 `nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
-strongly as the old sampler's agent ("Exact sampler"). Next action: a policy
+strongly as the old sampler's agent ("Exact sampler"). Opponent-view worlds
+(`mo=1,ov=0.5`) and the other rollout settings of the round-robin in "Elo"
+do not beat it significantly ("Opponent-view worlds"). Next action: a policy
 prior trained on the logged root visits (step 6).
