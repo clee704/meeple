@@ -637,24 +637,32 @@ heuristic leaf on the Mac, `ov=0.5` took a median 1.46 times as long as
 `ov=0` on 300 positions from logged games, and at most 0.15 s; a
 discard-heavy test history took 0.65 s against 0.04 s and peaked at 395 MiB.
 
-Matches on the server at b72127a, seeds 411 to 414 (logs
-`lab/selfplay/k37s4-*.jsonl`). "Current" is
+Matches on the server at b72127a, seeds 411 to 418 (logs
+`lab/selfplay/k37s4-*.jsonl`, `k37s5-*` and `k37s6-*`). "Current" is
 `nn4-search-20k-c2-mast0.25-nst4-exact`, or the same settings at 200,000
 iterations and c=4. Squash merges keep b72127a off master; it stays
 fetchable through the `feat/kahuna-opponent-worlds` branch, so keep it.
 
 | A | B | Games | A W-L-D | A score (95% CI) | s per decision, A / B |
 |---|---|---:|---|---|---|
+| 20k, c=2, `mo=1,ov=0.125` | current | 1,200 | 645-555-0 | 0.537 (0.509-0.566) | 0.121 / 0.108 |
+| 20k, c=2, `mo=1,ov=0.25` | current | 2,400 | 1,290-1,108-2 | 0.538 (0.518-0.558) | 0.133 / 0.108 |
 | 20k, c=2, `mo=1,ov=0.5` | current | 1,200 | 617-582-1 | 0.515 (0.486-0.543) | 0.154 / 0.110 |
+| 20k, c=2, `mo=1,ov=0.75` | current | 1,200 | 576-623-1 | 0.480 (0.452-0.509) | 0.165 / 0.111 |
 | 20k, c=2, `mo=1,ov=0.5` | 20k, c=2, `mo=1` | 1,200 | 709-489-2 | 0.592 (0.564-0.619) | 0.140 / 0.110 |
 | 200k, c=4, `mo=1,ov=0.5` | current, 200k, c=4 | 1,200 | 624-576-0 | 0.520 (0.492-0.548) | 1.44 / 1.16 |
 
-The 200,000-iteration row is two runs: 0.560 over the first 400 games and
-0.500 over 800 more. `ov=0.5` beats `mo=1` alone by 64 Elo, so it wins back
-what separate trees lose, but against the current single-tree agent it
-gains 10 Elo at 20,000 iterations and 14 at 200,000, neither significant,
-at 24 to 40% more time per decision. The play page's default stays without
-`ov`.
+The `ov=0.25` row is two runs of 1,200 games (0.539 and 0.537), and the
+200,000-iteration row is two runs: 0.560 over the first 400 games and 0.500
+over 800 more. `ov=0.5` beats `mo=1` alone by 64 Elo, so it wins back what
+separate trees lose. Against the current single-tree agent at 20,000
+iterations, smaller shares do better: `ov=0.125` and `ov=0.25` gain 26 Elo
+(12 to 40 for the pooled `ov=0.25` runs) at 12% and 23% more time per
+decision, `ov=0.5` gains 10 and `ov=0.75` loses 14. The thesis found 3/8 to
+7/8 best against opponents that infer hidden roles from moves; the current
+agent infers nothing, which may be why a smaller share is better here.
+Shares below 0.5 are untested at 200,000 iterations, and the play page's
+default stays without `ov`.
 
 ### Time scaling
 
@@ -714,8 +722,9 @@ LLM could later explain search moves in plain words for the tactics work.
 - SO-ISMCTS tree has no opponent-information-set modeling: the opponent's
   moves are chosen with the root player's knowledge of the determinization
   (strategy fusion / non-locality), so it can over-predict opponent plays.
-  `mo=1` separates the trees but did not raise strength; every sampled
-  world still holds the root player's real hand.
+  `mo=1` alone separates the trees but did not raise strength; with `ov=0.25`
+  the opponent's tree also learns from worlds drawn from its own view,
+  which gains 26 Elo ("Opponent-view worlds"). The default does not use it.
 - The MAST key is the player and action index only: a face-up draw is keyed
   by slot rather than by the card's island, and nothing about the position
   enters the key.
@@ -750,9 +759,9 @@ play may have no simple rule.
 3. Hidden information: seeing the opponent's hand is worth about 0.63
    against the same search ("Cheat diagnostic"). Try opponent-hand
    inference in determinizations. Sampling the root player's hand from the
-   opponent's view for the opponent's tree (`ov`, #37) is built: it wins
-   back what separate trees lose but gains nothing significant over the
-   single tree ("Opponent-view worlds"). The sampler draws the
+   opponent's view for the opponent's tree (`ov`, #37) is built: with a
+   share of 0.125 or 0.25 it gains 26 Elo over the single tree at 20,000
+   iterations ("Opponent-view worlds"). The sampler draws the
    opponent's hidden cards from the exact posterior given every card the
    viewer has seen drawn, played or discarded, with each hidden draw and
    face-down discard uniformly random (#32): forward filtering over the
@@ -845,6 +854,8 @@ now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
 `nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
 strongly as the old sampler's agent ("Exact sampler"). Opponent-view worlds
-(`mo=1,ov=0.5`) and the other rollout settings of the round-robin in "Elo"
-do not beat it significantly ("Opponent-view worlds"). Next action: a policy
-prior trained on the logged root visits (step 6).
+with a small share (`mo=1,ov=0.125` or `ov=0.25`) beat it by 26 Elo at
+20,000 iterations ("Opponent-view worlds"); the other rollout settings of
+the round-robin in "Elo" do not beat it significantly. Next action: name an
+`ov` agent in `lab/versions.py` and rate it (step 5), then a policy prior
+trained on the logged root visits (step 6).
