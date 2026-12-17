@@ -628,8 +628,11 @@ other blocks only the root player's tree learns; the opponent moves by its
 tree's visit counts where its tree has a child for every legal move, and
 otherwise by the rollout policy. MAST and N-gram statistics are kept apart
 for the two kinds of block. With `ov=0.5` each tree gets about half the
-iterations. A search caches the opponent-view sampler per history and stops
-adding to the cache once it holds 512 MiB. At 20,000 iterations with the
+iterations. This follows the "two-step" self-determinization in chapter 7
+of Whitehouse's [thesis](https://etheses.whiterose.ac.uk/id/eprint/8117/)
+(2014), which runs the two kinds as phases one after the other. A search
+caches the opponent-view sampler per history and stops adding to the cache
+once it holds 512 MiB. At 20,000 iterations with the
 heuristic leaf on the Mac, `ov=0.5` took a median 1.46 times as long as
 `ov=0` on 300 positions from logged games, and at most 0.15 s; a
 discard-heavy test history took 0.65 s against 0.04 s and peaked at 395 MiB.
