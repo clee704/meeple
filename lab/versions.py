@@ -93,6 +93,7 @@ COMMITS = [
     "2f43ab5",
     "991a424",
     "176adc2",
+    "164e4eb",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -231,6 +232,8 @@ def commit(version: str) -> str:
     need += [OPTION_COMMITS.get(k, COMMITS[0]) for k in opts]
     if opts.get("rollout") == "policy":
         need.append("176adc2")
+    if opts.get("rollout") in ("root_mean", "root_visits"):
+        need.append("164e4eb")
     if version.endswith("-exact"):
         need.append(EXACT_COMMIT)
     return max(need, key=COMMITS.index)

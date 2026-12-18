@@ -1,9 +1,15 @@
+import contextlib
+import json
 import math
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
 
 from lab._env import have_kahuna_rs
 from lab.policy_matches import BASE, play_pair
-from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, report, verdict
+from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, report, study, verdict
 
 
 class StoppingTest(unittest.TestCase):
@@ -24,6 +30,33 @@ class StoppingTest(unittest.TestCase):
         self.assertEqual(verdict(*interval([50, 0, 100, 0, 50])), "continue")
         self.assertEqual(verdict(*interval([1000, 0, 2000, 0, 1000])), "tie")
         self.assertEqual(verdict(*interval([0, 0, 0, 0, 200])), "first")
+
+    def test_root_study_extends_only_the_unresolved_pairing(self):
+        def deal(job):
+            (a, _), _, _, i = job
+            # 30 losses, 100 splits and 70 wins cross the four-match
+            # threshold at 200 deals. The control is even until deal 201.
+            losses = 30 if a == "root_mean" else 50
+            return (int(i >= losses), int(i >= losses + 100), 1, 1, 1, 1, 512, 1, 512, 1)
+
+        self.assertEqual(verdict(*interval([30, 0, 100, 0, 70])), "continue")
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch("lab.rollout_study.ProcessPoolExecutor", ThreadPoolExecutor),
+            patch("lab.rollout_study.play", deal),
+            contextlib.redirect_stdout(None),
+        ):
+            out = Path(d) / "out.jsonl"
+            study("count", 1, out, root_only=True)
+            rows = list(map(json.loads, out.read_text().splitlines()))
+        self.assertEqual(
+            [(r["match"], r["pairs"], r["verdict"], r["seed"]) for r in rows],
+            [
+                (["root_mean", "symmetric"], 200, "first", 471),
+                (["root_visits", "symmetric"], 200, "continue", 471),
+                (["root_visits", "symmetric"], 300, "first", 471),
+            ],
+        )
 
     def test_aggregates_both_legs_and_counts_searches_separately(self):
         result = report([(1, 0.5, 1, 5, 2, 4, 60, 3, 10, 2), (0, 0, 2, 5, 3, 6, 40, 2, 20, 4)])

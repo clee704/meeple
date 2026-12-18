@@ -112,6 +112,8 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-mo-ov0.5-mast0.25-nst4",
             "nn4-search-20k-c2-policy1-mast0.25-nst4",
             "nn4-search-20k-c2-policy1-rolloutpolicy",
+            "nn4-search-512-c2-policy1-rolloutroot_mean",
+            "nn4-search-512-c2-policy1-rolloutroot_visits",
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
@@ -148,6 +150,8 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-mo-ov0.25-mast0.25-nst4-exact": "2f43ab5",
             "nn4-search-20k-c2-policy1-mast0.25-nst4-exact": "991a424",
             "nn4-search-20k-c2-policy1-rolloutpolicy-exact": "176adc2",
+            "nn4-search-512-c2-policy1-rolloutroot_mean-exact": "164e4eb",
+            "nn4-search-512-c2-policy1-rolloutroot_visits-exact": "164e4eb",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)
