@@ -86,6 +86,10 @@ used `lab.policy_matches.play_pair` with seed 462 and indices 0–59.
 
 ## What the budgets cost
 
+These are timings for the build used in the matches. See
+[faster two-sided search](#faster-two-sided-search) for the subsequent
+optimization and its effect on play and self-play.
+
 An iteration is one simulation in the search for a single action. It
 visits the tree, may run a rollout, and updates the tree with the
 result. The search starts over at the next action. A turn often takes
@@ -156,6 +160,50 @@ To reproduce the timings, use the study's Linux wheel and the
 indices from zero. Use 120, 60, 48 and 24 games per variant at 512,
 2,000, 60 ms and 20,000 respectively. Divide the sum of `a_time` and
 `b_time` by total calls for action time or by games for game time.
+
+## Faster two-sided search
+
+`6cec2a4` reuses the [policy network's first-layer sums](POLICY.md)
+and reserves its cache for tree replies. It keeps the weights, action
+order, ten-ply limit and random streams from `15bb3c9`. The strength
+results above used the same Rust search as `15bb3c9`. More iterations at the same time
+budget can change the moves, so these timings measure speed alone.
+
+| Symmetric search | Before | After | Change |
+|---|---:|---:|---:|
+| Linux, 512 iterations | 6.53 ms | 4.13 ms | −37% |
+| Linux, 2,000 iterations | 23.86 ms | 15.82 ms | −34% |
+| Linux, 20,000 iterations | 227.13 ms | 162.96 ms | −28% |
+| Linux, 60 ms | 9,083 | 11,264 | +24% |
+| Linux, 60 ms, 12 workers | 6,718 | 8,435 | +26% |
+| Mac, 512 iterations | 6.45 ms | 4.46 ms | −31% |
+| Mac, 20,000 iterations | 221.13 ms | 169.24 ms | −23% |
+| Mac, 60 ms | 10,207 | 11,591 | +14% |
+
+The fixed budgets measure time per search and the 60 ms rows count mean
+iterations per search. Each build saw the same positions. For zero-based
+line number `i` of `lab/selfplay/rr4-def-vs-mast.jsonl`, use the actions
+before decision `(31 * i) % len(decisions)` and search seed `i`.
+Start at line 256, beyond the positions used to test prototypes. Use 96
+positions on Linux and 64 on the Mac with one worker, and 192 on Linux
+with 12 workers. Run both builds twice in opposite orders (four passes
+under load), taking the median of the batch means. All timed searches
+have a 100,000-iteration cap. The positions here differ from the complete
+games in the original cost table.
+
+For complete self-play games, the two builds produced identical logs
+in all 120 games at 512 iterations and all 24 games at 20,000. The
+12-worker run used seed 463 as above. At 512 iterations, search time
+per game fell from 1.11 to 0.75 seconds. At 20,000 it fell from
+39.18 to 29.12 seconds, which puts 7,200 games at about 291 minutes
+on 12 workers, down from 392. This projection excludes scheduling
+and logging overhead. Training on the same logs is unchanged.
+
+The two Mac builds also agreed exactly on input features and probability
+vectors for all 12,894 decisions on lines 256–375. On the same series of
+positions as the timings, all four variants agreed on chosen action,
+visits and summed rewards at fixed budgets (256 positions at 512
+iterations, 64 at 2,000 and eight at 20,000 per variant).
 
 ## Design and reproduction
 

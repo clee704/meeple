@@ -13,8 +13,15 @@ The root samples a deal as usual. In the tree and rollouts, the opponent
 samples a legal action from a fixed network using its own observations.
 The simulation applies the action in that same deal. The root's rewards
 never update this policy. The full-state leaf net still evaluates the end of a rollout.
-A separate random stream samples each reply, even when the distribution
-is one of the first 4,096 cached in this search.
+A separate random stream samples each reply. The search caches the first
+4,096 opponent distributions in the tree and samples afresh on every
+visit. Rollouts reuse a buffer and compute the distribution directly.
+
+The first 16 inputs encode the action kind and the position. For adjacent
+legal moves of the same kind, the network computes their contribution to
+the first layer once. It then adds the features of each move's islands in
+the original order, preserving the floating-point sums. See the
+[speed and equivalence checks](ROLLOUTS.md#faster-two-sided-search).
 
 The model uses a summary of the mover's history. It remembers the other
 seat's face-up takes since the last shuffle, losing their order and earlier
