@@ -1,10 +1,9 @@
 # Which moves should the policy choose?
 
-At 512 iterations, using [policy-v1](POLICY.md) for **both players in
-rollouts** won every matchup. Against the original search it scored 65.25%.
-Keeping the opponent model fixed and changing only the AI's rollout moves
-from MAST to the policy gave 59.44% head to head. Skipping rollouts lost
-all three matchups.
+Using [policy-v1](POLICY.md) for **both players in rollouts** won all
+six of its matchups across two budgets. Against the original it scored
+53.61% at 60 ms per decision and 65.25% at 512 iterations. Skipping
+rollouts lost all six of its matchups. The study covered 15,400 games.
 
 ## What changes
 
@@ -27,12 +26,40 @@ MAST uses move rewards from this search, with 25% random exploration and
 `nst=4` for action pairs. Every variant uses the exact sampler, reuses a
 deal for 16 iterations and sets `c=2`.
 
+## Equal time
+
+These 9,000 games used 60 ms per search on a Linux server. Both tables
+report A's wins, losses and draws, score including half credit for draws,
+and simultaneous 95% interval. Each player took both seats.
+[Cumulative results](rollout-time.jsonl) include every look.
+
+| A | B | A W–L–D | A score | Interval | Winner |
+|---|---|---:|---:|---:|---|
+| original | opponent | 674–524–2 | 56.25% | 50.60%–61.91% | original |
+| original | symmetric | 1483–1714–3 | 46.39% | 42.87%–49.98% | symmetric |
+| original | zero | 282–118–0 | 70.50% | 61.33%–78.75% | original |
+| opponent | symmetric | 1573–1820–7 | 46.37% | 43.00%–49.80% | symmetric |
+| opponent | zero | 260–140–0 | 65.00% | 55.48%–73.80% | opponent |
+| symmetric | zero | 277–123–0 | 69.25% | 59.51%–77.94% | symmetric |
+
+Symmetric averaged 5,992 iterations per search against the original's
+13,118. Its score interval of 50.02%–57.13% just clears 50%. The size
+of the advantage remains uncertain. Using the policy only for the
+opponent scored 43.75% against the original.
+
+The direct comparison between symmetric and opponent holds the opponent
+model fixed. Changing the AI's rollout moves from MAST to the same policy
+gave 53.63% head to head (50.20%–57.00%). Skipping rollouts let zero
+run 17,834 iterations against symmetric's 5,712, yet zero scored only
+30.75%. With this value network, simulating a continuation before
+evaluation helps even when the extra work leaves time for fewer iterations
+per decision. This experiment compared a ten-ply limit with zero. The
+best length for policy rollouts remains open.
+
 ## Equal iterations
 
-These 6,400 games used 512 iterations per search on a Mac. Each row
-reports the first player's wins, losses and draws, score including half
-credit for draws, and simultaneous 95% interval. Each player took both
-seats. [Cumulative results](rollout-count.jsonl) include every look.
+These 6,400 games used 512 iterations per search on a Mac.
+[Cumulative results](rollout-count.jsonl) include every look.
 
 | A | B | A W–L–D | A score | Interval | Winner |
 |---|---|---:|---:|---:|---|
@@ -48,6 +75,10 @@ The closest match took 2,000 deals. The opponent policy alone scored
 for a very small benefit. In the symmetric versus original match the
 two players averaged 12.05 and 2.75 ms per call, including forced moves.
 Equal iteration counts give the more expensive player more time.
+Using the policy on both sides scored 59.44% against opponent-only here.
+The two budgets ran on different machines. Timed results depend on the
+machine and its load. These games measure the four bots against one
+another. They leave performance against people untested.
 
 As a separate check, symmetric and zero each won all 120 games against
 greedy and all 120 against random at 512 iterations. These 480 games

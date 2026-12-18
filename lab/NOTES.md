@@ -672,8 +672,10 @@ opponent choice, including rollouts. In 1,200 held-out games it predicted
 at 512 iterations predicted 34.3%. At 12 ms per move the policy scored
 33.3% against the default. See [the experiment](POLICY.md) for training,
 prediction and paired matches. In the [rollout study](ROLLOUTS.md),
-adding `rollout=policy` to sample the AI's own rollout moves too scored
-59.44% against `policy=1` alone at 512 iterations.
+`policy=1,rollout=policy` samples the AI's own rollout moves too. It
+scored 53.61% against the default at 60 ms and 65.25% at 512 iterations.
+It also beat `policy=1` alone at both budgets. Skipping rollouts lost
+to every alternative at both budgets.
 
 ### Time scaling
 

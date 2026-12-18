@@ -2,11 +2,12 @@
 
 The model in [#37](https://github.com/clee704/meeple/issues/37) predicts
 the default bot's replies better than a fresh 512-iteration search. It
-lost to the default at 12 ms per move. A [larger study](ROLLOUTS.md)
-found a small gain at 512 iterations and a larger gain when both players
-used the policy in rollouts. The default stays unchanged. To try the model,
-use `nn4-search-20k-c2-policy1-mast0.25-nst4-exact`
-or add `policy=1` to an `rs:` spec without `mo`, `ov` or `cheat`.
+lost to the default at 12 ms per move. In a [larger study](ROLLOUTS.md),
+modeling only the opponent beat the default at 512 iterations and lost
+at 60 ms. **Using the policy for both players in rollouts** beat the
+default at both budgets. The default stays unchanged. To try the
+two-sided version, add `policy=1,rollout=policy` to an `rs:` spec without
+`mo`, `ov` or `cheat`. Use `policy=1` alone for the opponent-only version.
 
 The root samples a deal as usual. In the tree and rollouts, the opponent
 samples a legal action from a fixed network using its own observations.
