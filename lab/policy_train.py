@@ -88,10 +88,18 @@ def validate(model, groups):
     return loss / count, hits / count
 
 
-def train(groups, valid, sizes, epochs):
+def train(groups, valid, sizes, epochs, parent=None):
     model = mlp(sizes)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.004)
     best = math.inf
+    if parent is not None:
+        widths, weights = load_nn(parent)
+        if widths != sizes or len(weights) != sum(p.numel() for p in model.parameters()):
+            raise ValueError("parent policy has incompatible dimensions")
+        torch.nn.utils.vector_to_parameters(torch.tensor(weights), model.parameters())
+        best, acc = validate(model, valid)
+        print(f"parent   validation loss {best:.4f}  accuracy {acc:.4f}", flush=True)
+        saved = copy.deepcopy(model)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.001 if parent is not None else 0.004)
     for epoch in range(epochs):
         for x, y, _ in batches(groups, shuffle=True):
             optimizer.zero_grad()
@@ -136,6 +144,7 @@ def publish(model, sizes, out, patterns):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="+")
+    parser.add_argument("--parent", type=Path, help="fine-tune this policy and include epoch zero")
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -143,7 +152,7 @@ def main():
     torch.manual_seed(37)
     groups, valid = dataset(args.logs)
     sizes = [kahuna_rs.POLICY_INPUTS, 32, 16, 1]
-    model = train(groups, valid, sizes, args.epochs)
+    model = train(groups, valid, sizes, args.epochs, args.parent)
     publish(model, sizes, args.out, args.logs)
 
 

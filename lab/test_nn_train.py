@@ -5,6 +5,7 @@ torch or the kahuna_rs wheel.
         python -m unittest lab.test_nn_train
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -27,7 +28,7 @@ if HAVE_DEPS:
 if HAVE_DEPS:
     from lab import nn_train
     from lab.nn_train import PARITY, check_rust, mlp, publish, save_nn
-    from lab.policy_train import example
+    from lab.policy_train import example, train, validate
     from lab.tournament import play_game
 
 
@@ -147,6 +148,24 @@ class CheckRustTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class PolicyTargetsTest(unittest.TestCase):
+    def test_fine_tuning_keeps_the_parent_only_when_validation_gets_worse(self):
+        sizes = [2, 1]
+        parent = mlp(sizes)
+        with torch.no_grad():
+            parent[0].weight.copy_(torch.tensor([[0.1, -0.2]]))
+        x = torch.eye(2).unsqueeze(0)
+        left = [(x, torch.tensor([[1.0, 0.0]]), torch.tensor([0]))]
+        right = [(x, torch.tensor([[0.0, 1.0]]), torch.tensor([1]))]
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(None):
+            path = os.path.join(d, "parent.bin")
+            save_nn(path, parent, sizes)
+            kept = train(left, right, sizes, 1, path)
+            improved = train(left, left, sizes, 1, path)
+            with self.assertRaisesRegex(ValueError, "dimensions"):
+                train(left, left, [2, 3, 1], 1, path)
+        torch.testing.assert_close(kept.state_dict(), parent.state_dict(), rtol=0, atol=0)
+        self.assertLess(validate(improved, left)[0], validate(parent, left)[0])
+
     def test_visits_follow_action_ids_and_allow_unvisited_moves(self):
         history = [1, 4, 5, 0, 3, 7, 2, 9, 10]
         legal, _ = kahuna_rs.policy_inputs(history)
