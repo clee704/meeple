@@ -7,7 +7,10 @@ use crate::engine::{
 };
 use crate::nn::Mlp;
 
-pub const INPUTS: usize = 6 + 10 + 2 * 14;
+const KINDS: usize = 6;
+const FIRST: usize = KINDS + 10;
+const SECOND: usize = FIRST + 14;
+pub const INPUTS: usize = SECOND + 14;
 pub type Policy = Mlp<INPUTS>;
 
 /// The policy remembers face-up takes since the last shuffle. Histories
@@ -116,10 +119,22 @@ pub struct Features {
 
 impl Features {
     pub fn encode(&self, action: u8) -> [f32; INPUTS] {
+        let (kind, first, second) = self.parts(action);
         let mut x = [0.0; INPUTS];
-        x[6..16].copy_from_slice(&self.common);
+        x[kind] = 1.0;
+        x[KINDS..FIRST].copy_from_slice(&self.common);
+        if let Some(i) = first {
+            x[FIRST..SECOND].copy_from_slice(&self.islands[i]);
+        }
+        if let Some(j) = second {
+            x[SECOND..].copy_from_slice(&self.islands[j]);
+        }
+        x
+    }
+
+    fn parts(&self, action: u8) -> (usize, Option<usize>, Option<usize>) {
         let a = action as u16;
-        let kind = if a < DRAW_BLIND {
+        if a < DRAW_BLIND {
             let (mut i, mut j) = BRIDGES[action as usize % NUM_BRIDGES];
             // The spent card comes first for placements and same-card removals.
             if (PLACE_B_BASE..REMOVE_AA_BASE).contains(&a)
@@ -127,23 +142,17 @@ impl Features {
             {
                 std::mem::swap(&mut i, &mut j);
             }
-            x[16..30].copy_from_slice(&self.islands[i]);
-            x[30..].copy_from_slice(&self.islands[j]);
-            usize::from(a >= REMOVE_AA_BASE)
+            (usize::from(a >= REMOVE_AA_BASE), Some(i), Some(j))
         } else if a == DRAW_BLIND {
-            2
+            (2, None, None)
         } else if a < SKIP {
             let card = self.row[(a - FACEUP_BASE) as usize];
-            x[16..30].copy_from_slice(&self.islands[card as usize]);
-            3
+            (3, Some(card as usize), None)
         } else if a == SKIP {
-            4
+            (4, None, None)
         } else {
-            x[16..30].copy_from_slice(&self.islands[(a - DISCARD_BASE) as usize]);
-            5
-        };
-        x[kind] = 1.0;
-        x
+            (5, Some((a - DISCARD_BASE) as usize), None)
+        }
     }
 }
 

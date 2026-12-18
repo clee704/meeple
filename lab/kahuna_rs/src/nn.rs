@@ -89,7 +89,13 @@ impl Layer {
     #[inline(always)]
     fn apply(&self, input: &[f32], out: &mut [f32]) {
         out.copy_from_slice(&self.b);
-        for (&x, row) in input.iter().zip(self.w.chunks_exact(out.len())) {
+        self.add(0, input, out);
+    }
+
+    #[inline(always)]
+    fn add(&self, offset: usize, input: &[f32], out: &mut [f32]) {
+        let rows = self.w[offset * out.len()..].chunks_exact(out.len());
+        for (&x, row) in input.iter().zip(rows) {
             // Branching on zero costs more than multiplying a short row.
             if out.len() <= 32 || x != 0.0 {
                 for (o, &w) in out.iter_mut().zip(row) {
@@ -105,6 +111,34 @@ pub type Net = Mlp<NUM_INPUTS>;
 #[derive(Clone)]
 pub struct Mlp<const N: usize> {
     layers: Vec<Layer>,
+}
+
+/// Fixed widths let the compiler vectorize these short rows. Keeping the
+/// first layer separate lets a caller reuse a partial sum across inputs.
+pub struct Small<'a> {
+    first: &'a Layer,
+    second: &'a Layer,
+    last: &'a Layer,
+}
+
+impl Small<'_> {
+    pub fn bias(&self) -> [f32; 32] {
+        self.first.b.as_slice().try_into().unwrap()
+    }
+
+    #[inline(always)]
+    pub fn add(&self, h: &mut [f32; 32], offset: usize, input: &[f32]) {
+        self.first.add(offset, input, h);
+    }
+
+    #[inline(always)]
+    pub fn finish(&self, h: [f32; 32]) -> f32 {
+        let mut k = [0.0; 16];
+        let mut y = [0.0];
+        self.second.apply(&h.map(|z| z.max(0.0)), &mut k);
+        self.last.apply(&k.map(|z| z.max(0.0)), &mut y);
+        y[0]
+    }
 }
 
 impl<const N: usize> Mlp<N> {
@@ -152,20 +186,23 @@ impl<const N: usize> Mlp<N> {
         Ok(Self { layers })
     }
 
+    pub fn small(&self) -> Option<Small<'_>> {
+        match self.layers.as_slice() {
+            [first, second, last] if first.outputs == 32 && second.outputs == 16 => Some(Small {
+                first,
+                second,
+                last,
+            }),
+            _ => None,
+        }
+    }
+
     /// The output logit for `x`.
     pub fn forward(&self, x: &[f32; N]) -> f32 {
-        // A policy forward pass runs once per legal action. Fixed layer
-        // widths let the compiler vectorize the inner loop for these small nets.
-        if let [first, second, last] = &self.layers[..] {
-            if first.outputs == 32 && second.outputs == 16 {
-                let mut h = [0.0; 32];
-                let mut k = [0.0; 16];
-                let mut y = [0.0];
-                first.apply(x, &mut h);
-                second.apply(&h.map(|z| z.max(0.0)), &mut k);
-                last.apply(&k.map(|z| z.max(0.0)), &mut y);
-                return y[0];
-            }
+        if let Some(net) = self.small() {
+            let mut h = net.bias();
+            net.add(&mut h, 0, x);
+            return net.finish(h);
         }
         let mut a = &mut [0.0f32; MAX_WIDTH];
         let mut b = &mut [0.0f32; MAX_WIDTH];
