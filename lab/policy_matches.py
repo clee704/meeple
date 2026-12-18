@@ -27,6 +27,11 @@ def pair(job):
     b = CONTROLS[name]
     if b.startswith(",") or not b:
         b = base + b
+    return play_pair(a, b, seed, index)
+
+
+def play_pair(a, b, seed, index):
+    """Play both legs and report the two scores and timings from A's side."""
     # Keep the tournament's chance and per-seat streams fixed. Switching
     # agent order with the same index swaps seats on the same deal.
     first = play_game((a, b, seed, index, False))
