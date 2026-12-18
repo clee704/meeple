@@ -243,7 +243,8 @@ includes forced moves, while `iterations_per_search` excludes them.
 ## Root-only search
 
 At 60 ms, the optimized two-sided tree beat both root-only variants.
-Keep the tree for this budget. It can explore the AI's later moves,
+It also beat the mean rule at 20,000 iterations. The tree lets
+the AI explore its own later moves,
 including a second card on the same turn. The root-only versions commit
 to evaluating the first action under policy-v1 for both players, then
 plan again at the next real decision.
@@ -282,3 +283,28 @@ The Mac run uses seed 471 and Linux uses seed 470.
 
     python -m lab.rollout_study count --root-only --workers 8 --out root-count.jsonl
     python -m lab.rollout_study time --root-only --workers 12 --out root-time.jsonl
+
+### Play budget
+
+The [separate check](https://github.com/clee704/meeple/issues/37#issuecomment-7851005614)
+gave each search 20,000 iterations, the play page's default count. Root-only
+mean [won 150, lost 249 and drew one](root-20k.jsonl) against the two-sided
+tree, scoring 37.6% (separate 95% interval 29.5%–46.5%). It took 229 ms
+per action against the tree's 256 ms with 12 workers. Keep the tree at
+this budget. Saving about 10% of the time came with a large loss in
+playing strength.
+
+On the [96 Linux positions](#faster-two-sided-search) with one worker,
+root-only mean and the tree averaged 146 and 163 ms per search. They
+chose different moves in 33 positions. The two root-only rules disagreed
+in just two. At 512 iterations the corresponding counts were 55 and 17,
+and the mean rule took 3.95 ms against 4.14 ms for the tree. This check
+used each position once per budget and variant with the search order
+rotating between tree, mean and visits. The two root rules gave identical
+visit counts and summed rewards for every action on every position.
+
+Use `680097f` on Linux to reproduce the play-budget match. Seed 474
+gives fresh deals. The same stopping rule uses a threshold of 40 per
+direction for this single comparison.
+
+    python -m lab.rollout_study root20k --workers 12 --out root-20k.jsonl

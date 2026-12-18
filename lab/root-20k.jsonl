@@ -1,0 +1,1 @@
+{"mode": "root20k", "seed": 474, "match": ["root_mean", "symmetric"], "pairs": 200, "pair_counts": [82, 1, 84, 0, 33], "wld": [150, 249, 1], "score": 0.37625, "interval": [0.29516190059780456, 0.46528240530969356], "verdict": "second", "seconds_per_call": [0.2293219694840965, 0.2559656303014268], "iterations_per_search": [20000.0, 20000.0]}
