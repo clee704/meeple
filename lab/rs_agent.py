@@ -10,7 +10,7 @@ samples hidden cards (`kahuna_rs.resample`) and searches.
 
 `iterations` (and optionally `seconds`, whichever ends first) bound each
 decision. `c` is the UCB1 exploration constant. `rollout` is "random" (to
-terminal) or "trunc" (`rollout_plies` random plies, stopping early at a
+terminal) or "trunc" (up to `rollout_plies` player actions, stopping at a
 scoring, then tanh(evaluate / eval_scale)). `margin_weight` adds a small
 score-difference tiebreak to terminal rewards. `resample_every` > 1 reuses
 each determinization for that many iterations (determinizing costs about as
@@ -41,6 +41,9 @@ can fall back to root-trained MAST. `ov=1` leaves the root player's tree empty (
 (`lab/nn_train.py`), or the file given as `nn`.
 `policy=1` samples all opponent moves from the fixed policy-v1 network
 using only the mover's observations. It excludes `mo`, `ov` and `cheat`.
+With `policy=1,rollout=policy`, the same network samples the root player's
+rollout moves from that player's observations. Tree selection stays UCB.
+`policy=1,rollout_plies=0` evaluates the leaf after resolving pending chance.
 Build the wheel as `lab/kahuna_rs/README.md` describes.
 """
 

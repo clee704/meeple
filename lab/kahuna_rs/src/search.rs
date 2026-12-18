@@ -28,7 +28,8 @@
 //!
 //! With `Params::policy`, the root tree follows the sampled opponent moves
 //! in the same world. Only the fixed policy chooses those moves, both in
-//! the tree and in rollouts. The root still selects by UCB and MAST.
+//! the tree and in rollouts. The root selects by UCB in the tree and can
+//! also use the policy during rollouts.
 //!
 //! With `Params::cheat` (a diagnostic) every iteration starts from the true
 //! state, both hands included, and the single tree is keyed by an
@@ -67,12 +68,19 @@ pub enum Leaf {
     Nn,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rollout {
+    Random,
+    Trunc,
+    Policy,
+}
+
 #[derive(Clone)]
 pub struct Params {
     pub iterations: u64,
     pub seconds: Option<f64>,
     pub c: f64,
-    pub random_rollout: bool,
+    pub rollout: Rollout,
     pub rollout_plies: u32,
     pub eval_scale: f64,
     pub margin_weight: f64,
@@ -104,6 +112,9 @@ pub struct Params {
 impl Params {
     /// Rejects combinations the search does not support.
     pub fn validate(&self) -> Result<(), String> {
+        if self.rollout == Rollout::Policy && self.policy.is_none() {
+            return Err("rollout=policy needs an opponent policy".into());
+        }
         if self.policy.is_some() && (self.mo || self.cheat || self.ov != 0.0) {
             return Err("policy cannot be combined with mo, ov or cheat".into());
         }
@@ -187,6 +198,7 @@ pub struct Searcher<'a> {
     p: &'a Params,
     rng: Rng,
     replies: Replies,
+    own_rollouts: Replies,
     /// One tree per viewer. The single-tree search uses only `trees[me]`.
     trees: [Vec<Node>; 2],
     mast: Vec<(f64, u32)>,
@@ -226,6 +238,8 @@ impl<'a> Searcher<'a> {
             p,
             rng: Rng::new(seed),
             replies: Replies::new(seed),
+            // Keep the opponent's sequence of samples independent of root draws.
+            own_rollouts: Replies::new(!seed),
             trees: [Vec::new(), Vec::new()],
             mast: vec![(0.0, 0); MAST_KEYS],
             pairs: if p.nst > 0 {
@@ -276,12 +290,14 @@ impl<'a> Searcher<'a> {
 
     #[inline]
     fn pick(&mut self, s: &State) -> u8 {
-        if s.to_move != self.me {
-            if let Some(policy) = &self.p.policy {
-                // No root-conditioned move scores enter an opponent decision.
-                // Break the root player's run of consecutive rollout moves.
+        if let Some(policy) = &self.p.policy {
+            if s.to_move != self.me {
+                // Break the root player's run of consecutive MAST moves.
                 self.prev = None;
                 return self.replies.sample(policy, s);
+            }
+            if self.p.rollout == Rollout::Policy {
+                return self.own_rollouts.sample(policy, s);
             }
         }
         let legal = s.legal_actions();
@@ -331,7 +347,7 @@ impl<'a> Searcher<'a> {
     /// Player 0's reward from a rollout starting at `s`.
     fn rollout(&mut self, mut s: State) -> f64 {
         self.prev = None;
-        if self.p.random_rollout {
+        if self.p.rollout == Rollout::Random {
             while !s.is_terminal() {
                 if s.is_pending() {
                     sample_chance(&mut s, &mut self.rng);
@@ -833,7 +849,7 @@ mod tests {
             iterations: 3000,
             seconds: None,
             c: 1.0,
-            random_rollout: false,
+            rollout: Rollout::Trunc,
             rollout_plies: 10,
             eval_scale: 10.0,
             margin_weight: 0.0,
@@ -877,6 +893,41 @@ mod tests {
         assert!(search.pairs[MAST_STRIDE * MAST_KEYS..]
             .iter()
             .all(|&(_, n)| n == 0));
+    }
+
+    #[test]
+    fn symmetric_rollouts_sample_each_seat_but_root_tree_still_explores() {
+        let mut p = params(false, false);
+        p.rollout = Rollout::Policy;
+        assert!(p.validate().is_err());
+        let n = crate::policy::INPUTS;
+        let mut weights = vec![0.0; n + 1];
+        weights[2] = 200.0; // force blind draws
+        p.policy = Some(Policy::new(&[n, 1], &weights).unwrap());
+        p.rollout_plies = 2;
+        p.iterations = 100;
+        let (s, entries) = replay(&[1, 4, 5, 0, 3, 7, 9, 10, 11]).unwrap();
+        let mut search = Searcher::new(&p, 42);
+        // A blind draw on each side leaves the heuristic unchanged.
+        for _ in 0..20 {
+            assert_eq!(search.rollout(s.clone()), 0.0);
+            assert!(search.played.is_empty());
+        }
+        let result = search.search(&s, &entries).unwrap();
+        assert_eq!(result.root.len(), s.legal_actions().len);
+        assert_eq!(result.root.iter().map(|r| r.1).sum::<u32>(), 100);
+    }
+
+    #[test]
+    fn zero_plies_resolves_chance_without_a_player_move() {
+        let mut p = params(false, false);
+        p.rollout_plies = 0;
+        let (mut s, _) = replay(&[1, 4, 5, 0, 3, 7, 9, 10, 11, 135]).unwrap();
+        let mut search = Searcher::new(&p, 7);
+        let value = search.rollout(s.clone());
+        s.apply_chance(2);
+        assert_eq!(value, (evaluate(&s, 0) / p.eval_scale).tanh());
+        assert!(search.played.is_empty());
     }
 
     #[test]

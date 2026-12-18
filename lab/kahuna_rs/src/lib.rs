@@ -21,7 +21,7 @@ use engine::{replay, State, NUM_ISLANDS};
 use eval::NUM_FEATURES;
 use nn::{encode, Net, NUM_INPUTS};
 use policy::{Observation, Policy};
-use search::{Leaf, Params};
+use search::{Leaf, Params, Rollout};
 
 fn err(e: String) -> PyErr {
     PyValueError::new_err(e)
@@ -105,9 +105,10 @@ impl PySearcher {
         policy_sizes: Option<Vec<usize>>,
         policy_weights: Option<Vec<f32>>,
     ) -> PyResult<Self> {
-        let random_rollout = match rollout {
-            "trunc" => false,
-            "random" => true,
+        let rollout = match rollout {
+            "trunc" => Rollout::Trunc,
+            "random" => Rollout::Random,
+            "policy" => Rollout::Policy,
             _ => return Err(err(format!("unknown rollout {rollout:?}"))),
         };
         let leaf = match leaf {
@@ -127,16 +128,21 @@ impl PySearcher {
             return Err(err("resample_every must be at least 1".into()));
         }
         let coef = coefficients(coef)?;
+        // With a fixed opponent, only root rollouts can use MAST. Other
+        // modes can still consult it inside the tree even at zero plies.
+        let use_mast = policy_sizes.is_none()
+            || rollout == Rollout::Random
+            || (rollout == Rollout::Trunc && rollout_plies > 0);
         let params = Params {
             iterations,
             seconds,
             c,
-            random_rollout,
+            rollout,
             rollout_plies,
             eval_scale,
             margin_weight,
             resample_every,
-            mast_eps,
+            mast_eps: if use_mast { mast_eps } else { 0.0 },
             leaf,
             coef,
             intercept,
@@ -144,7 +150,7 @@ impl PySearcher {
             mo,
             cheat,
             mast_island,
-            nst,
+            nst: if use_mast { nst } else { 0 },
             ov,
             policy: net(policy_sizes, policy_weights)?,
         };

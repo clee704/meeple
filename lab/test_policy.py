@@ -63,6 +63,18 @@ class PolicyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "policy"):
                 RSAgent(policy=1, **option)
 
+    def test_rollout_modes_reach_distinct_searches(self):
+        history = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+        with self.assertRaisesRegex(ValueError, "needs an opponent policy"):
+            RSAgent(rollout="policy")
+        results = []
+        for options in ({}, {"rollout": "policy"}, {"rollout_plies": 0}):
+            search = RSAgent(iterations=100, policy=1, **options)._searcher
+            result = search.search(history, 37)
+            self.assertEqual(result, search.search(history, 37))
+            self.assertNotIn(result, results)
+            results.append(result)
+
     def test_prediction_splits_top_ties(self):
         self.assertEqual(score({1: 0.5, 2: 0.5}, 2)[0], 0.5)
         self.assertEqual(score({1: 0.6, 2: 0.4}, 2)[0], 0)
