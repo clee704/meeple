@@ -2,8 +2,10 @@
 
 The model in [#37](https://github.com/clee704/meeple/issues/37) predicts
 the default bot's replies better than a fresh 512-iteration search. It
-lost to the default at 12 ms per move. At 60 ms the result was inconclusive.
-The default stays unchanged. To try the model, use `nn4-search-20k-c2-policy1-mast0.25-nst4-exact`
+lost to the default at 12 ms per move. A [larger study](ROLLOUTS.md)
+found a small gain at 512 iterations and a larger gain when both players
+used the policy in rollouts. The default stays unchanged. To try the model,
+use `nn4-search-20k-c2-policy1-mast0.25-nst4-exact`
 or add `policy=1` to an `rs:` spec without `mo`, `ov` or `cheat`.
 
 The root samples a deal as usual. In the tree and rollouts, the opponent
@@ -54,7 +56,7 @@ policy gained 6.9 percentage points over independent search (approximate
 paired 95% interval 3.6 to 10.3 points). These logs measure related bots.
 Human play remains untested.
 
-## Playing strength
+## Initial playing strength tests
 
 The matches ran on a Mac with NN4, c=2, MAST epsilon 0.25 and nst=4.
 Each pair swaps seats on the same opening deal and random streams.
@@ -79,8 +81,8 @@ from 30.8 to 15.4 ms on 50 logged positions, still above the default's
 decision number (31 × game offset) modulo the number of searches, and
 the median of three times for the batch. All 5,356 reply distributions
 in those games and 150 seeded searches matched across the optimization. Timed results depend
-on machine load. Neither the 512-iteration comparison nor the longer timed run
-establishes a strength gain.
+on machine load. The [rollout study](ROLLOUTS.md) uses fresh games
+to resolve the 512-iteration and 60 ms comparisons.
 
 ## Reproduction
 

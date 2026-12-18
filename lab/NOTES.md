@@ -671,7 +671,9 @@ opponent choice, including rollouts. In 1,200 held-out games it predicted
 41.2% of the default bot's replies, given its hand. Independent search
 at 512 iterations predicted 34.3%. At 12 ms per move the policy scored
 33.3% against the default. See [the experiment](POLICY.md) for training,
-prediction and paired matches.
+prediction and paired matches. In the [rollout study](ROLLOUTS.md),
+adding `rollout=policy` to sample the AI's own rollout moves too scored
+59.44% against `policy=1` alone at 512 iterations.
 
 ### Time scaling
 
