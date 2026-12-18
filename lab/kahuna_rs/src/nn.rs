@@ -80,9 +80,24 @@ pub fn encode(s: &State) -> [f32; NUM_INPUTS] {
 struct Layer {
     inputs: usize,
     outputs: usize,
-    /// Input-major (`inputs` rows of `outputs`), so zero inputs are skipped.
+    /// Input-major (`inputs` rows of `outputs`) to update one output vector at a time.
     w: Vec<f32>,
     b: Vec<f32>,
+}
+
+impl Layer {
+    #[inline(always)]
+    fn apply(&self, input: &[f32], out: &mut [f32]) {
+        out.copy_from_slice(&self.b);
+        for (&x, row) in input.iter().zip(self.w.chunks_exact(out.len())) {
+            // Branching on zero costs more than multiplying a short row.
+            if out.len() <= 32 || x != 0.0 {
+                for (o, &w) in out.iter_mut().zip(row) {
+                    *o += x * w;
+                }
+            }
+        }
+    }
 }
 
 pub type Net = Mlp<NUM_INPUTS>;
@@ -139,23 +154,26 @@ impl<const N: usize> Mlp<N> {
 
     /// The output logit for `x`.
     pub fn forward(&self, x: &[f32; N]) -> f32 {
-        let mut a = [0.0f32; MAX_WIDTH];
-        let mut b = [0.0f32; MAX_WIDTH];
+        // A policy forward pass runs once per legal action. Fixed layer
+        // widths let the compiler vectorize the inner loop for these small nets.
+        if let [first, second, last] = &self.layers[..] {
+            if first.outputs == 32 && second.outputs == 16 {
+                let mut h = [0.0; 32];
+                let mut k = [0.0; 16];
+                let mut y = [0.0];
+                first.apply(x, &mut h);
+                second.apply(&h.map(|z| z.max(0.0)), &mut k);
+                last.apply(&k.map(|z| z.max(0.0)), &mut y);
+                return y[0];
+            }
+        }
+        let mut a = &mut [0.0f32; MAX_WIDTH];
+        let mut b = &mut [0.0f32; MAX_WIDTH];
         a[..N].copy_from_slice(x);
         let last = self.layers.len() - 1;
         for (n, layer) in self.layers.iter().enumerate() {
             let out = &mut b[..layer.outputs];
-            out.copy_from_slice(&layer.b);
-            for i in 0..layer.inputs {
-                let xi = a[i];
-                if xi == 0.0 {
-                    continue;
-                }
-                let row = &layer.w[i * layer.outputs..(i + 1) * layer.outputs];
-                for (o, &w) in out.iter_mut().zip(row) {
-                    *o += xi * w;
-                }
-            }
+            layer.apply(&a[..layer.inputs], out);
             if n != last {
                 for o in out.iter_mut() {
                     *o = o.max(0.0);
@@ -209,6 +227,27 @@ mod tests {
         x[1] = 1.0;
         let want = -3.0 * 1.0 + 0.1;
         assert!((net.forward(&x) - want).abs() < 1e-6);
+    }
+
+    #[test]
+    fn small_policy_matches_generic_forward_pass() {
+        // Insert an identity layer after the second ReLU to exercise the
+        // generic loop with the same weights and same activation values.
+        let n = crate::policy::INPUTS;
+        let mut flat: Vec<f32> = (0..(n + 1) * 32 + 33 * 16 + 17)
+            .map(|i| ((i * 11 % 23) as f32 - 11.0) / 20.0)
+            .collect();
+        let small = crate::policy::Policy::new(&[n, 32, 16, 1], &flat).unwrap();
+        let last = flat.split_off(flat.len() - 17);
+        flat.extend((0..256).map(|i| if i % 17 == 0 { 1.0 } else { 0.0 }));
+        flat.extend([0.0; 16]);
+        flat.extend(last);
+        let generic = crate::policy::Policy::new(&[n, 32, 16, 16, 1], &flat).unwrap();
+        for k in 0..n {
+            let mut x = [0.0; crate::policy::INPUTS];
+            x[k] = 1.0;
+            assert_eq!(small.forward(&x), generic.forward(&x));
+        }
     }
 
     #[test]
