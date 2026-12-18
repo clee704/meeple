@@ -4,6 +4,8 @@ Using [policy-v1](POLICY.md) for **both players in rollouts** won all
 six of its matchups across two budgets. Against the original it scored
 53.61% at 60 ms per decision and 65.25% at 512 iterations. Skipping
 rollouts lost all six of its matchups. The study covered 15,400 games.
+The [root-only follow-up](#root-only-search) tests starting the
+two-sided rollout immediately after each candidate move.
 
 ## What changes
 
@@ -237,3 +239,46 @@ a 100,000-iteration cap per timed search.
 Each JSONL row is cumulative. Use the final row per matchup. The five
 `pair_counts` bins count deals scoring 0, ¼, ½, ¾ and 1. The timing field
 includes forced moves, while `iterations_per_search` excludes them.
+
+## Root-only search
+
+At 60 ms, the optimized two-sided tree beat both root-only variants.
+Keep the tree for this budget. It can explore the AI's later moves,
+including a second card on the same turn. The root-only versions commit
+to evaluating the first action under policy-v1 for both players, then
+plan again at the next real decision.
+
+All three use UCB to allocate simulations at the root. The tree
+(`policy=1,rollout=policy`) grows until it reaches a new node. The
+root-only variants start the rollout after one candidate action, even
+on a repeat visit. All three resample hidden cards every 16 iterations
+and use c=2, a ten-action rollout limit and the NN4 leaf. The tree can
+look further ahead before evaluating the position.
+
+- `policy=1,rollout=root_mean` returns the action with the highest
+  mean reward, excluding actions that received no simulations.
+- `policy=1,rollout=root_visits` uses the same simulations and returns
+  the most visited action, matching the tree's final choice rule.
+
+Each row gives the root-only bot's results against the tree. The
+[planned comparisons](https://github.com/clee704/meeple/issues/37#issuecomment-7850482765)
+use the paired deals and stopping rule above, with a threshold of 160
+per direction for simultaneous 95% coverage across four comparisons.
+
+| Budget | Root choice | W–L–D | Score | Interval | Result |
+|---|---|---:|---:|---:|---|
+| 60 ms | Mean | 248–349–3 | 41.58% | 33.87%–49.70% | Tree wins |
+| 60 ms | Visits | 340–460–0 | 42.50% | 35.98%–49.17% | Tree wins |
+
+In the [timed matches](root-time.jsonl), root-only completed 7,236
+iterations per search against the tree's 7,222 with the mean rule and
+7,272 against 7,234 with the visits rule. The difference was under 1%
+in each match. Removing the deeper tree saved little time at this budget.
+
+Both root-only variants also won all 120 games each against greedy and
+random at 512 iterations (seed 472, paired deals 0–59). Use the release
+wheel at `eceee60` with the same platforms and iteration cap as above.
+The Mac run uses seed 471 and Linux uses seed 470.
+
+    python -m lab.rollout_study count --root-only --workers 8 --out root-count.jsonl
+    python -m lab.rollout_study time --root-only --workers 12 --out root-time.jsonl
