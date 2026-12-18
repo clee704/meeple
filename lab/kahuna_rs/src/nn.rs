@@ -85,19 +85,21 @@ struct Layer {
     b: Vec<f32>,
 }
 
+pub type Net = Mlp<NUM_INPUTS>;
+
 #[derive(Clone)]
-pub struct Net {
+pub struct Mlp<const N: usize> {
     layers: Vec<Layer>,
 }
 
-impl Net {
+impl<const N: usize> Mlp<N> {
     /// `sizes` are the layer widths from the input to the single output;
     /// `flat` holds each layer's weight in PyTorch's (out, in) row-major
     /// order followed by its bias.
-    pub fn new(sizes: &[usize], flat: &[f32]) -> Result<Net, String> {
-        if sizes.len() < 2 || sizes[0] != NUM_INPUTS || sizes[sizes.len() - 1] != 1 {
+    pub fn new(sizes: &[usize], flat: &[f32]) -> Result<Self, String> {
+        if sizes.len() < 2 || sizes[0] != N || sizes[sizes.len() - 1] != 1 {
             return Err(format!(
-                "nn sizes must run from {NUM_INPUTS} inputs to 1 output, got {sizes:?}"
+                "nn sizes must run from {N} inputs to 1 output, got {sizes:?}"
             ));
         }
         if sizes.iter().any(|&n| n == 0 || n > MAX_WIDTH) {
@@ -132,14 +134,14 @@ impl Net {
                 b,
             });
         }
-        Ok(Net { layers })
+        Ok(Self { layers })
     }
 
     /// The output logit for `x`.
-    pub fn forward(&self, x: &[f32; NUM_INPUTS]) -> f32 {
+    pub fn forward(&self, x: &[f32; N]) -> f32 {
         let mut a = [0.0f32; MAX_WIDTH];
         let mut b = [0.0f32; MAX_WIDTH];
-        a[..NUM_INPUTS].copy_from_slice(x);
+        a[..N].copy_from_slice(x);
         let last = self.layers.len() - 1;
         for (n, layer) in self.layers.iter().enumerate() {
             let out = &mut b[..layer.outputs];
@@ -163,7 +165,9 @@ impl Net {
         }
         a[0]
     }
+}
 
+impl Net {
     /// Log-odds that the player to move in `s` wins.
     #[inline]
     pub fn logit(&self, s: &State) -> f32 {
