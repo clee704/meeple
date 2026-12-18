@@ -664,6 +664,15 @@ agent infers nothing, which may be why a smaller share is better here.
 Shares below 0.5 are untested at 200,000 iterations, and the play page's
 default stays without `ov`.
 
+### Fixed opponent policy
+
+[`policy=1`](POLICY.md) uses only the mover's observations for every
+opponent choice, including rollouts. In 1,200 held-out games it predicted
+41.2% of the default bot's replies, given its hand. Independent search
+at 512 iterations predicted 34.3%. At 12 ms per move the policy scored
+33.3% against the default. See [the experiment](POLICY.md) for training,
+prediction and paired matches.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
@@ -724,7 +733,9 @@ LLM could later explain search moves in plain words for the tactics work.
   (strategy fusion / non-locality), so it can over-predict opponent plays.
   `mo=1` alone separates the trees but did not raise strength; with `ov=0.25`
   the opponent's tree also learns from worlds drawn from its own view,
-  which gains 26 Elo ("Opponent-view worlds"). The default does not use it.
+  which gains 26 Elo ("Opponent-view worlds"). Replies still pool hands
+  and can fall back to root-trained MAST. [The fixed policy](POLICY.md)
+  avoids both effects at a cost in search speed. Both options are off by default.
 - The MAST key is the player and action index only: a face-up draw is keyed
   by slot rather than by the card's island, and nothing about the position
   enters the key.
@@ -789,14 +800,12 @@ play may have no simple rule.
      2,000-iteration move, while resampling every position of 400 logged
      games with `nn4-search-20k-c2-mast0.25-nst4` on one side (43,708
      positions) peaks at 22 MiB and takes at most 1 ms.
-   - Then, after the policy net (step 6): weight worlds by the opponent's
-     past moves. The sampler takes every opponent move as given: a play
-     only shows that its cards were in hand, and a face-down discard is a
-     uniformly random card from the hand. The single tree treats the
-     opponent's future face-down discards the same way: their masked key
-     drops a random card (`select` in `lab/kahuna_rs/src/search.rs`); only
-     `mo=1` searches which card to drop. A real player keeps a card they
-     just took to contest an island and sheds one they can no longer play.
+   - Test weighting worlds by the opponent's past moves separately from
+     [using the policy for future replies](POLICY.md). Currently a play
+     only shows that its cards were in hand. The sampler assumes each card
+     is equally likely to be discarded face down. For future moves the
+     default search drops a random legal card, `mo=1` searches the choice,
+     and the fixed policy samples the discard by card identity.
      Plan: draw a batch of worlds from the exact sampler, weight each by
      the policy net's probability of the opponent's past moves in it, and
      resample. Soften the net and mix it with uniform so that a move it
@@ -812,13 +821,11 @@ play may have no simple rule.
    against a rated agent other than its predecessor, such as
    `nn2-search-20k-c2` or `fit-20k-c2`, so that a cycle checks its rating
    ("Elo").
-6. A policy net, the next step: the `nn-*` self-play logs already hold
-   root visits per legal action at every searched decision, so a move
-   prior can be trained from them on the Mac. Use it first as a prior in
-   selection (PUCT-style progressive bias, step 4), where it costs one
-   forward pass per expanded node; rollouts take too many steps for a net
-   per move. Its second use is the opponent model that weights sampled
-   worlds (step 3).
+6. [The first policy net](POLICY.md) predicts replies well enough to test
+   another use. Try scoring the opponent's past choices once per sampled
+   history (step 3). Measure how well the resulting weights predict the
+   recorded hand before testing match strength. Keep the rollout policy
+   fixed for that comparison.
 7. Tactics, after the player is stronger: rules read off self-play
    frequencies did not make greedy stronger (`lab/TACTICS.md`, "Rule
    checks"; `lab/rules.py`), and forbidding skips in rule 10's position did
@@ -856,6 +863,6 @@ named `-exact`; the play page's default is
 strongly as the old sampler's agent ("Exact sampler"). Opponent-view worlds
 with a small share (`mo=1,ov=0.125` or `ov=0.25`) beat it by 26 Elo at
 20,000 iterations ("Opponent-view worlds"); the other rollout settings of
-the round-robin in "Elo" do not beat it significantly. Next action: name an
-`ov` agent in `lab/versions.py` and rate it (step 5), then a policy prior
-trained on the logged root visits (step 6).
+the round-robin in "Elo" do not beat it significantly. Rate an
+`ov` agent (step 5), then test whether
+[the fixed policy](POLICY.md) improves hand inference (step 6).
