@@ -531,7 +531,7 @@ impl<'a> Searcher<'a> {
     }
 
     /// One iteration in which only `learner`'s tree grows. With a fixed
-    /// opponent policy there is no other tree and `pick` handles every reply.
+    /// opponent policy there is no other tree and the policy samples each reply.
     /// Under `ov` > 0, the learner selects in it and it follows chance and the other
     /// player's moves. With the root player learning, the opponent's moves
     /// come from its tree read-only (`tree_choice`) until the walk leaves
@@ -573,9 +573,10 @@ impl<'a> Searcher<'a> {
                 self.prev = None;
                 action
             } else {
-                let action = match other_node {
-                    Some(n) => self.tree_choice(other, n, &s),
-                    None => self.pick(&s),
+                let action = match (&self.p.policy, other_node) {
+                    (Some(policy), _) => self.replies.sample_in_tree(policy, &s),
+                    (None, Some(n)) => self.tree_choice(other, n, &s),
+                    (None, None) => self.pick(&s),
                 };
                 let key = player_key(mover, action, learner as u8);
                 let (child, new) = self.follow(learner, node, key, mover as i8);
@@ -946,7 +947,10 @@ mod tests {
             a.prev = Some(3);
             a.mast[MAST_STRIDE + DRAW_BLIND as usize] = (100.0, 1);
             let action = a.pick(&s);
-            assert_eq!(action, b.pick(&s));
+            assert_eq!(
+                action,
+                b.replies.sample_in_tree(p.policy.as_ref().unwrap(), &s)
+            );
             assert_eq!(a.prev, None);
             seen[action as usize] = true;
         }

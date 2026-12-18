@@ -285,6 +285,20 @@ mod tests {
             x[k] = 1.0;
             assert_eq!(small.forward(&x), generic.forward(&x));
         }
+        // Compare the shared sums against a full forward pass per action,
+        // including a full hand, removals, draws and both bridge directions.
+        for history in [
+            &[1, 4, 5, 1, 3, 7, 2, 9, 10, 4, 139][..],
+            &[1, 4, 5, 0, 3, 7, 2, 9, 10, 135, 6, 135, 11, 135, 8, 135, 2],
+        ] {
+            let (s, _) = crate::engine::replay(history).unwrap();
+            let view = crate::policy::Observation::new(&s);
+            let legal = s.legal_actions();
+            assert_eq!(
+                small.probabilities(&view, legal.as_slice()),
+                generic.probabilities(&view, legal.as_slice())
+            );
+        }
     }
 
     #[test]

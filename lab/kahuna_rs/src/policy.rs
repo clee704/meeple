@@ -158,29 +158,57 @@ impl Features {
 
 impl Policy {
     pub fn probabilities(&self, view: &Observation, legal: &[u8]) -> Vec<(u8, f32)> {
+        let mut moves = Vec::with_capacity(legal.len());
+        self.fill(view, legal, &mut moves);
+        moves
+    }
+
+    fn fill(&self, view: &Observation, legal: &[u8], moves: &mut Vec<(u8, f32)>) {
         let features = view.features();
-        let mut moves: Vec<_> = legal
-            .iter()
-            .map(|&a| (a, self.forward(&features.encode(a))))
-            .collect();
+        let small = self.small();
+        let mut previous = None;
+        let mut prefix = [0.0; 32];
+        moves.clear();
+        moves.extend(legal.iter().map(|&a| {
+            let Some(net) = &small else {
+                return (a, self.forward(&features.encode(a)));
+            };
+            let (kind, first, second) = features.parts(a);
+            // Moves of one kind share the first 16 inputs. Accumulate
+            // them once in input order to preserve f32 rounding.
+            if previous != Some(kind) {
+                prefix = net.bias();
+                net.add(&mut prefix, kind, &[1.0]);
+                net.add(&mut prefix, KINDS, &features.common);
+                previous = Some(kind);
+            }
+            let mut h = prefix;
+            if let Some(i) = first {
+                net.add(&mut h, FIRST, &features.islands[i]);
+            }
+            if let Some(j) = second {
+                net.add(&mut h, SECOND, &features.islands[j]);
+            }
+            (a, net.finish(h))
+        }));
         let best = moves.iter().map(|m| m.1).fold(f32::NEG_INFINITY, f32::max);
         let mut total = 0.0;
-        for (_, p) in &mut moves {
+        for (_, p) in moves.iter_mut() {
             *p = (*p - best).exp();
             total += *p;
         }
-        for (_, p) in &mut moves {
+        for (_, p) in moves {
             *p /= total;
         }
-        moves
     }
 }
 
-/// Cache distributions only. Every visit draws a fresh move, including on
-/// cache hits. Once full, later observations cost another forward pass.
+/// Cache distributions in the tree, where observations recur. Rollouts
+/// reuse one buffer so they neither fill the cache nor pay for lookups.
 pub struct Replies {
     rng: crate::rng::Rng,
     cache: std::collections::HashMap<Observation, Vec<(u8, f32)>>,
+    scratch: Vec<(u8, f32)>,
 }
 
 impl Replies {
@@ -188,28 +216,39 @@ impl Replies {
         Self {
             rng: crate::rng::Rng::new(seed ^ 0x6b6168756e61),
             cache: std::collections::HashMap::new(),
+            scratch: Vec::new(),
         }
     }
 
     pub fn sample(&mut self, policy: &Policy, s: &State) -> u8 {
+        let legal = s.legal_actions();
+        if legal.len == 1 {
+            return legal.items[0];
+        }
+        policy.fill(&Observation::new(s), legal.as_slice(), &mut self.scratch);
+        Self::draw(&mut self.rng, &self.scratch)
+    }
+
+    pub fn sample_in_tree(&mut self, policy: &Policy, s: &State) -> u8 {
         let view = Observation::new(s);
-        let uncached;
-        let moves = if let Some(moves) = self.cache.get(&view) {
-            moves
-        } else {
-            let legal = s.legal_actions();
-            if legal.len == 1 {
-                return legal.items[0];
-            }
-            let moves = policy.probabilities(&view, legal.as_slice());
-            if self.cache.len() < 4096 {
-                self.cache.entry(view).or_insert(moves)
-            } else {
-                uncached = moves;
-                &uncached
-            }
-        };
-        let mut threshold = self.rng.random();
+        if let Some(moves) = self.cache.get(&view) {
+            return Self::draw(&mut self.rng, moves);
+        }
+        if self.cache.len() >= 4096 {
+            return self.sample(policy, s);
+        }
+        let legal = s.legal_actions();
+        if legal.len == 1 {
+            return legal.items[0];
+        }
+        let moves = policy.probabilities(&view, legal.as_slice());
+        let action = Self::draw(&mut self.rng, &moves);
+        self.cache.insert(view, moves);
+        action
+    }
+
+    fn draw(rng: &mut crate::rng::Rng, moves: &[(u8, f32)]) -> u8 {
+        let mut threshold = rng.random();
         for &(a, p) in moves {
             threshold -= p as f64;
             if threshold < 0.0 {
