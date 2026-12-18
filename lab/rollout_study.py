@@ -24,10 +24,9 @@ BUDGETS = {
 MATCHES = list(itertools.combinations(("original", "opponent", "symmetric", "zero"), 2))
 ROOT_MATCHES = [("root_mean", "symmetric"), ("root_visits", "symmetric")]
 ROOT_SEEDS = {"time": 470, "count": 471}
-# Two tails for every matchup under both budgets. The threshold applies
-# throughout the run, including when a comparison gets extra deals.
-PER_MATCH = 2 * len(BUDGETS) / 0.05
-THRESHOLD = len(MATCHES) * PER_MATCH
+# Two tails per comparison, including all looks at extra deals.
+SINGLE_THRESHOLD = 2 / 0.05
+THRESHOLD = len(MATCHES) * len(BUDGETS) * SINGLE_THRESHOLD
 FRACTIONS = (1 / 64, 1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 0.95)
 
 
@@ -95,11 +94,17 @@ def report(rows, threshold=THRESHOLD):
 
 
 def study(mode, workers, out, *, root_only=False):
-    budget, seed = BUDGETS[mode]
-    matches = ROOT_MATCHES if root_only else MATCHES
-    if root_only:
-        seed = ROOT_SEEDS[mode]
-    threshold = len(matches) * PER_MATCH
+    if mode == "root20k":
+        # Independent check of the primary proposal at the play page's budget.
+        budget, seed = "iterations=20000", 474
+        matches = [("root_mean", "symmetric")]
+        threshold = SINGLE_THRESHOLD
+    else:
+        budget, seed = BUDGETS[mode]
+        matches = ROOT_MATCHES if root_only else MATCHES
+        if root_only:
+            seed = ROOT_SEEDS[mode]
+        threshold = len(matches) * len(BUDGETS) * SINGLE_THRESHOLD
     pending = {match: [] for match in matches}
     start = 0
     with out.open("x") as f, ProcessPoolExecutor(workers) as pool:
@@ -125,7 +130,11 @@ def study(mode, workers, out, *, root_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=BUDGETS)
+    parser.add_argument(
+        "mode",
+        choices=(*BUDGETS, "root20k"),
+        help="root20k runs the mean rule alone at 20,000 iterations",
+    )
     parser.add_argument(
         "--root-only", action="store_true", help="compare both root rules with the two-sided tree"
     )

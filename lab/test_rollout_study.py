@@ -33,11 +33,14 @@ class StoppingTest(unittest.TestCase):
 
     def test_root_study_extends_only_the_unresolved_pairing(self):
         def deal(job):
-            (a, _), _, _, i = job
+            (a, _), budget, _, i = job
             # 30 losses, 100 splits and 70 wins cross the four-match
             # threshold at 200 deals. The control is even until deal 201.
+            n = int(budget.removeprefix("iterations="))
             losses = 30 if a == "root_mean" else 50
-            return (int(i >= losses), int(i >= losses + 100), 1, 1, 1, 1, 512, 1, 512, 1)
+            if n == 20000:
+                losses = 33
+            return (int(i >= losses), int(i >= losses + 100), 1, 1, 1, 1, n, 1, n, 1)
 
         self.assertEqual(verdict(*interval([30, 0, 100, 0, 70])), "continue")
         with (
@@ -49,6 +52,12 @@ class StoppingTest(unittest.TestCase):
             out = Path(d) / "out.jsonl"
             study("count", 1, out, root_only=True)
             rows = list(map(json.loads, out.read_text().splitlines()))
+            check = Path(d) / "check.jsonl"
+            study("root20k", 1, check)
+            one = json.loads(check.read_text())
+        self.assertEqual(one["match"], ["root_mean", "symmetric"])
+        self.assertEqual(one["iterations_per_search"], [20000, 20000])
+        self.assertEqual((one["seed"], one["pairs"], one["verdict"]), (474, 200, "first"))
         self.assertEqual(
             [(r["match"], r["pairs"], r["verdict"], r["seed"]) for r in rows],
             [
