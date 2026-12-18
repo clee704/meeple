@@ -110,3 +110,80 @@ paired results separately from the Elo ladder.
     python -m lab.policy_matches random greedy --iterations 512 --pairs 60 --seed 423
     python -m lab.policy_matches default ov split --seed 424
     python -m lab.policy_matches default --seconds 0.06 --pairs 64 --workers 3 --seed 425
+
+## Learning from the two-sided tree
+
+Each new policy learned from the previous policy's full tree playing
+both seats. The teacher used 8,192 iterations, c=2, the exact sampler,
+ten rollout actions and NN4. Only the shared move policy changed.
+Use `policy=2` or `policy=3` in the same specs as v1.
+
+Each round used 2,400 new games for fitting and validation. We kept the
+original network, training target, split and seed 37. AdamW started from
+the parent's weights with a fresh optimizer and a learning rate of 0.001.
+We selected the lowest validation log loss among the parent and 12 epochs.
+
+| Student | Teacher | Train games / moves | Validation games / moves | Best epoch | Validation loss, parent → student |
+|---|---|---:|---:|---:|---:|
+| [v2](nn/policy-v2.bin) | v1 tree | 2,145 / 225,022 | 255 / 26,800 | 7 | 1.6303 → 1.5804 |
+| [v3](nn/policy-v3.bin) | v2 tree | 2,150 / 227,981 | 250 / 26,529 | 12 | 1.5812 → 1.5707 |
+
+Each teacher also played 200 games outside training and model selection.
+Across both rounds and the original v1 data, all 12,400 complete action
+sequences were distinct. We scored every searched move from both seats
+using the mover's logged hand. Each game has equal weight. Cells give
+top-choice agreement (splitting ties) and mean log loss in nats.
+
+| Teacher | Test seed | Moves | v1 | v2 | v3 |
+|---|---:|---:|---:|---:|---:|
+| v1 tree | 481 | 21,111 | 38.56% / 1.6352 | 40.72% / 1.5862 | 40.93% / 1.5905 |
+| v2 tree | 483 | 21,106 | 40.99% / 1.6001 | 41.49% / 1.5725 | 42.68% / 1.5646 |
+
+Agreement with each student's own teacher improved by 2.15 points for v2
+and 1.18 for v3 (approximate paired 95% intervals 1.61–2.70 and
+0.79–1.58 points). The second update reduced loss against the v2 tree
+but increased it slightly against the v1 tree. In the first
+[4,096-iteration matches](distill-cross2.jsonl), the v2 tree scored
+53.64% against the v1 tree in 3,200 games. Root-only v2 scored 42.0%
+against the v1 tree in 800 games.
+
+### Reproducing the updates
+
+Self-play and test data took 42.4 and 41.5 minutes for the two rounds
+using 12 Linux workers. Each training run took under 15 seconds on the
+Mac including data preparation. Two runs per generation produced
+byte-identical weights with PyTorch 2.12.1. Use the release wheels
+(Python 3.14, Linux x86-64-v3 for games, Mac arm64 for training).
+Run this from the repository root with fresh output paths. The order
+of the game records matters for training.
+
+```sh
+python -c '
+from concurrent.futures import ProcessPoolExecutor
+import json
+from pathlib import Path
+from lab.policy_matches import BASE
+from lab.tournament import play_game
+
+out = Path("lab/selfplay")
+out.mkdir(exist_ok=True)
+with ProcessPoolExecutor(12) as pool:
+    for v, seed, commit in [(1, 480, "3b0d504"), (2, 482, "0c7bc91")]:
+        spec = f"{BASE},iterations=8192,policy={v},rollout=policy"
+        for s, n in [(seed, 2400), (seed + 1, 200)]:
+            jobs = ((spec, spec, s, i, True) for i in range(n))
+            with (out / f"distill-v{v}-s{s}.jsonl").open("x") as f:
+                for row in pool.map(play_game, jobs):
+                    print(json.dumps(dict(row["game"], commit=commit)), file=f)
+'
+```
+
+Train and check against the committed weights. The prediction commands
+read the committed models.
+
+    python -m lab.policy_train lab/selfplay/distill-v1-s480.jsonl --parent lab/nn/policy-v1.bin --out lab/selfplay/v2.bin
+    cmp lab/selfplay/v2.bin lab/nn/policy-v2.bin
+    python -m lab.policy_train lab/selfplay/distill-v2-s482.jsonl --parent lab/selfplay/v2.bin --out lab/selfplay/v3.bin
+    cmp lab/selfplay/v3.bin lab/nn/policy-v3.bin
+    python -m lab.policy_eval lab/selfplay/distill-v1-s481.jsonl --policies 1 2 3
+    python -m lab.policy_eval lab/selfplay/distill-v2-s483.jsonl --policies 1 2 3
