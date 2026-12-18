@@ -242,12 +242,15 @@ includes forced moves, while `iterations_per_search` excludes them.
 
 ## Root-only search
 
-At 60 ms, the optimized two-sided tree beat both root-only variants.
-It also beat the mean rule at 20,000 iterations. The tree lets
-the AI explore its own later moves,
-including a second card on the same turn. The root-only versions commit
-to evaluating the first action under policy-v1 for both players, then
-plan again at the next real decision.
+Keep the optimized two-sided tree. The proposed root-only mean rule
+finished in a practical tie at 512 iterations and lost at both 60 ms
+and 20,000 iterations. These comparisons and the visits control below
+covered 24,000 games.
+
+The tree lets the AI explore its own later moves, including a second
+card on the same turn. The root-only versions evaluate the first action
+assuming both players follow policy-v1 thereafter. The AI still plans
+again at the next real decision.
 
 All three use UCB to allocate simulations at the root. The tree
 (`policy=1,rollout=policy`) grows until it reaches a new node. The
@@ -268,13 +271,23 @@ per direction for simultaneous 95% coverage across four comparisons.
 
 | Budget | Root choice | W–L–D | Score | Interval | Result |
 |---|---|---:|---:|---:|---|
+| 512 iterations | Mean | 4794–5002–4 | 48.94% | 47.05%–50.84% | Practical tie |
+| 512 iterations | Visits | 5990–6401–9 | 48.34% | 46.701%–49.996% | Tree wins |
 | 60 ms | Mean | 248–349–3 | 41.58% | 33.87%–49.70% | Tree wins |
 | 60 ms | Visits | 340–460–0 | 42.50% | 35.98%–49.17% | Tree wins |
+
+At [512 iterations](root-count.jsonl), the mean rule's interval fits
+inside the 47%–53% tie range. The visits rule's upper bound fell just
+below 50% after 6,200 paired deals. The two root rules did not play
+each other, so the two results do not establish which rule is better.
 
 In the [timed matches](root-time.jsonl), root-only completed 7,236
 iterations per search against the tree's 7,222 with the mean rule and
 7,272 against 7,234 with the visits rule. The difference was under 1%
-in each match. Removing the deeper tree saved little time at this budget.
+in each match. The visits control shows that the tree's advantage
+persists with the same final choice rule. These tests cannot separate
+the benefit of planning later moves from the extra depth before NN4
+evaluates a position.
 
 Both root-only variants also won all 120 games each against greedy and
 random at 512 iterations (seed 472, paired deals 0–59). Use the release

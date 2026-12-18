@@ -5,7 +5,9 @@ the default bot's replies better than a fresh 512-iteration search. It
 lost to the default at 12 ms per move. In a [larger study](ROLLOUTS.md),
 modeling only the opponent beat the default at 512 iterations and lost
 at 60 ms. **Using the policy for both players in rollouts** beat the
-default at both budgets. The default stays unchanged. To try the
+default at both budgets. The [root-only comparison](ROLLOUTS.md#root-only-search)
+also favors keeping UCB for the AI's later tree decisions at 60 ms and
+20,000 iterations. The default stays unchanged. To try the
 two-sided version, add `policy=1,rollout=policy` to an `rs:` spec without
 `mo`, `ov` or `cheat`. Use `policy=1` alone for the opponent-only version.
 
