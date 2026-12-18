@@ -105,6 +105,10 @@ def study(mode, workers, out, *, root_only=False):
         if root_only:
             seed = ROOT_SEEDS[mode]
         threshold = len(matches) * len(BUDGETS) * SINGLE_THRESHOLD
+    compare(mode, workers, out, budget, seed, matches, threshold)
+
+
+def compare(mode, workers, out, budget, seed, matches, threshold):
     pending = {match: [] for match in matches}
     start = 0
     with out.open("x") as f, ProcessPoolExecutor(workers) as pool:
