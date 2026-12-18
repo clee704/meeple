@@ -2,7 +2,8 @@ import math
 import unittest
 
 from lab._env import have_kahuna_rs
-from lab.rollout_study import FRACTIONS, THRESHOLD, interval, play, report, verdict
+from lab.policy_matches import BASE, play_pair
+from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, report, verdict
 
 
 class StoppingTest(unittest.TestCase):
@@ -34,6 +35,8 @@ class StoppingTest(unittest.TestCase):
 
     @unittest.skipUnless(have_kahuna_rs(), "needs the kahuna_rs wheel")
     def test_seat_swap_keeps_each_agents_budget(self):
+        a = f"{BASE},iterations=20{VARIANTS['symmetric']}"
+        b = f"{BASE},iterations=41{VARIANTS['zero']}"
         for index in (0, 1):
-            row = play((("symmetric", "zero"), "iterations=20", 8, index))
-            self.assertEqual(report([row])["iterations_per_search"], [20, 20])
+            row = play_pair(a, b, 8, index, count_searches=True)
+            self.assertEqual(report([row])["iterations_per_search"], [20, 41])
