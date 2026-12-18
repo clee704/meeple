@@ -95,6 +95,7 @@ COMMITS = [
     "176adc2",
     "164e4eb",
     "0c7bc91",
+    "ec0f9e1",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -109,7 +110,7 @@ NETS = {
     "nn4-search-256": ("leaf-v4-search-256.bin", "5921182"),
 }
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
-POLICY_COMMITS = {1: "991a424", 2: "0c7bc91"}
+POLICY_COMMITS = {1: "991a424", 2: "0c7bc91", 3: "ec0f9e1"}
 OPTION_COMMITS = {
     "mo": "b6555eb",
     "ov": "2f43ab5",

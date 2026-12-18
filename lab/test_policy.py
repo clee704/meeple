@@ -81,7 +81,7 @@ class PolicyTest(unittest.TestCase):
     def test_policy_versions_use_distinct_weights(self):
         history = [1, 4, 5, 0, 3, 7, 9, 10, 11]
         results = []
-        for version in (1, 2):
+        for version in (1, 2, 3):
             agent = RSAgent(iterations=128, policy=version, rollout="policy")
             result = agent._searcher.search(history, 37)
             self.assertNotIn(result, results)
