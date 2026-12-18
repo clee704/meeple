@@ -30,14 +30,14 @@ def pair(job):
     return play_pair(a, b, seed, index)
 
 
-def play_pair(a, b, seed, index):
+def play_pair(a, b, seed, index, *, count_searches=False):
     """Play both legs and report the two scores and timings from A's side."""
     # Keep the tournament's chance and per-seat streams fixed. Switching
     # agent order with the same index swaps seats on the same deal.
-    first = play_game((a, b, seed, index, False))
-    second = play_game((b, a, seed, index, False))
+    first = play_game((a, b, seed, index, count_searches))
+    second = play_game((b, a, seed, index, count_searches))
     scores = {"win": 1, "draw": 0.5, "loss": 0}
-    return (
+    row = (
         scores[first["result"]],
         1 - scores[second["result"]],
         first["a_time"] + second["b_time"],
@@ -45,6 +45,14 @@ def play_pair(a, b, seed, index):
         first["b_time"] + second["a_time"],
         first["b_calls"] + second["a_calls"],
     )
+    if not count_searches:
+        return row
+    # A plays opposite seats on the two legs. Forced moves have no search.
+    searches = [[], []]
+    for reverse, leg in enumerate((first, second)):
+        for d in leg["game"]["decisions"]:
+            searches[d["p"] ^ leg["a_seat"] ^ reverse].append(d["n"])
+    return (*row, *(v for ns in searches for v in (sum(ns), len(ns))))
 
 
 def summarize(rows):
