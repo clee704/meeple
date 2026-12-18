@@ -39,8 +39,8 @@ the root player's tree. Replies still pool different opponent hands and
 can fall back to root-trained MAST. `ov=1` leaves the root player's tree empty (tests only).
 `leaf="nn"` scores leaves with the value net in `lab/nn/leaf.bin`
 (`lab/nn_train.py`), or the file given as `nn`.
-`policy=1` samples all opponent moves from the fixed policy-v1 network
-using only the mover's observations. It excludes `mo`, `ov` and `cheat`.
+`policy=N` selects policy-vN.bin for all opponent moves using only
+the mover's observations. It excludes `mo`, `ov` and `cheat`.
 With `policy=1,rollout=policy`, the same network samples the root player's
 rollout moves from that player's observations. Tree selection stays UCB.
 `policy=1,rollout=root_mean` uses UCB only to allocate simulations at the
@@ -63,7 +63,6 @@ from meeple.ai.base import Agent
 from meeple.games.kahuna.engine import KahunaState
 
 _WEIGHTS = Path(__file__).with_name("value_weights.json")
-POLICY_WEIGHTS = Path(__file__).parent / "nn" / "policy-v1.bin"
 NN_WEIGHTS = Path(__file__).parent / "nn" / "leaf.bin"
 
 
@@ -79,6 +78,14 @@ def load_nn(path) -> tuple[list[int], list[float]]:
     if struct.pack("=I", 1) != struct.pack("<I", 1):
         weights.byteswap()
     return sizes, weights.tolist()
+
+
+def load_policy(version: int) -> tuple[list[int], list[float]]:
+    if isinstance(version, int) and version > 0:
+        path = NN_WEIGHTS.with_name(f"policy-v{int(version)}.bin")
+        if path.is_file():
+            return load_nn(path)
+    raise ValueError(f"unknown opponent policy {version!r}")
 
 
 def history(state: KahunaState) -> list[int]:
@@ -116,9 +123,7 @@ class RSAgent(Agent):
         # Weights are read here so a refit needs no rebuild.
         weights = json.loads(_WEIGHTS.read_text())
         nn_sizes, nn_weights = load_nn(nn or NN_WEIGHTS) if leaf == "nn" else (None, None)
-        if policy not in (0, 1):
-            raise ValueError(f"unknown opponent policy {policy!r}")
-        policy_sizes, policy_weights = load_nn(POLICY_WEIGHTS) if policy else (None, None)
+        policy_sizes, policy_weights = load_policy(policy) if policy != 0 else (None, None)
         self._searcher = kahuna_rs.Searcher(
             iterations=iterations,
             seconds=seconds,

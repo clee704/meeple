@@ -1,4 +1,4 @@
-"""Predict one recorded reply per game, conditional on the mover's logged hand."""
+"""Predict recorded moves conditional on the mover's logged hand."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import statistics
 
 import kahuna_rs
 
-from lab.rs_agent import POLICY_WEIGHTS, load_nn
+from lab.rs_agent import load_policy
 from lab.tournament import make_agent
 from meeple.games.kahuna.engine import DRAW_BLIND, SKIP
 
@@ -36,8 +36,45 @@ def score(probabilities, actual):
     return (p == best) / list(probabilities.values()).count(best), -math.log(p)
 
 
+def teacher_scores(game, params):
+    """Mean top-choice credit and loss across all searches by both seats."""
+    actions = game["actions"]
+    rows = []
+    for decision in game["decisions"]:
+        t = decision["t"]
+        probs = dict(kahuna_rs.policy_probs(actions[:t], *params))
+        rows.append(score(probs, actions[t]))
+    if not rows:
+        raise ValueError("every teacher game needs logged searches")
+    return tuple(map(statistics.mean, zip(*rows, strict=True)))
+
+
+def compare_policies(path, versions):
+    params = {v: load_policy(v) for v in versions}
+    results = {v: [] for v in params}
+    decisions = 0
+    with open(path) as f:
+        for line in f:
+            game = json.loads(line)
+            decisions += len(game["decisions"])
+            for v, weights in params.items():
+                results[v].append(teacher_scores(game, weights))
+    previous = None
+    for v, games in results.items():
+        if len(games) < 2:
+            raise ValueError("need at least two teacher games")
+        print(f"policy-v{v}  games={len(games)}  decisions={decisions}")
+        for i, metric in enumerate(("accuracy", "log loss")):
+            print(f"  {metric} {statistics.mean(g[i] for g in games):.5f}")
+            if previous is not None:
+                diff = [a[i] - b[i] for a, b in zip(games, previous, strict=True)]
+                margin = 1.96 * statistics.stdev(diff) / math.sqrt(len(diff))
+                print(f"  change {statistics.mean(diff):+.5f} ± {margin:.5f}")
+        previous = games
+
+
 def evaluate(path, count, side):
-    params = load_nn(POLICY_WEIGHTS)
+    params = load_policy(1)
     reference = make_agent(
         "rs:iterations=512,c=2,leaf=nn,nn=lab/nn/leaf-v4-search.bin,mast_eps=0.25,nst=4"
     )
@@ -73,10 +110,16 @@ def evaluate(path, count, side):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log")
-    parser.add_argument("--count", type=int, default=500)
-    parser.add_argument("--side", choices=("a", "b"), default="b")
+    parser.add_argument("--count", type=int)
+    parser.add_argument("--side", choices=("a", "b"))
+    parser.add_argument("--policies", type=int, nargs="+", help="score all searches by both seats")
     args = parser.parse_args()
-    evaluate(args.log, args.count, args.side)
+    if args.policies:
+        if args.count is not None or args.side:
+            parser.error("--policies uses all games and both seats")
+        compare_policies(args.log, args.policies)
+    else:
+        evaluate(args.log, 500 if args.count is None else args.count, args.side or "b")
 
 
 if __name__ == "__main__":

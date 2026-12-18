@@ -1,5 +1,6 @@
 """Information boundaries and prediction checks for the simulated opponent."""
 
+import math
 import unittest
 
 from lab._env import have_kahuna_rs
@@ -9,15 +10,15 @@ if HAVE_RS:
     import kahuna_rs
 
     from lab.check_kahuna_rs import state_after
-    from lab.policy_eval import reply, score
+    from lab.policy_eval import reply, score, teacher_scores
     from lab.policy_matches import pair, summarize
-    from lab.rs_agent import POLICY_WEIGHTS, RSAgent, load_nn
+    from lab.rs_agent import RSAgent, load_policy
 
 
 @unittest.skipUnless(HAVE_RS, "needs the kahuna_rs wheel")
 class PolicyTest(unittest.TestCase):
     def setUp(self):
-        self.params = load_nn(POLICY_WEIGHTS)
+        self.params = load_policy(1)
 
     def probabilities(self, history):
         moves = kahuna_rs.policy_probs(history, *self.params)
@@ -59,6 +60,8 @@ class PolicyTest(unittest.TestCase):
         self.assertNotEqual(self.probabilities(left), self.probabilities(right))
 
     def test_conflicting_search_modes(self):
+        with self.assertRaisesRegex(ValueError, "unknown opponent policy"):
+            RSAgent(policy=999)
         for option in ({"mo": True}, {"ov": 0.25}, {"cheat": True}):
             with self.assertRaisesRegex(ValueError, "policy"):
                 RSAgent(policy=1, **option)
@@ -99,6 +102,16 @@ class PolicyTest(unittest.TestCase):
     def test_prediction_splits_top_ties(self):
         self.assertEqual(score({1: 0.5, 2: 0.5}, 2)[0], 0.5)
         self.assertEqual(score({1: 0.6, 2: 0.4}, 2)[0], 0)
+
+    def test_teacher_scores_use_each_movers_history(self):
+        history = [1, 4, 5, 0, 3, 7, 2, 9, 10, 27, 136, 11, 139]
+        game = {"actions": history, "decisions": [{"t": 9, "p": 0}, {"t": 12, "p": 1}]}
+        first = dict(self.probabilities(history[:9]))
+        second = dict(self.probabilities(history[:12]))
+        _, loss = teacher_scores(game, self.params)
+        self.assertAlmostEqual(loss, -math.log(first[27] * second[139]) / 2)
+        with self.assertRaisesRegex(ValueError, "logged searches"):
+            teacher_scores({"actions": history, "decisions": []}, self.params)
 
     def test_reply_skips_consecutive_moves_and_includes_refill(self):
         actions = [1, 4, 5, 0, 3, 7, 2, 9, 10, 27, 136, 11, 139]
