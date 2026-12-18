@@ -79,13 +79,17 @@ class KahunaRsTest(unittest.TestCase):
 
     def test_agent_plays_legal_moves(self):
         games = [_random_game(seed) for seed in range(3)]
-        for spec in (
-            "rs:iterations=200,leaf=fit",
-            "rs:iterations=200,mo=1",
-            "rs:iterations=200,cheat=1",
-            "rs:iterations=200,mast_island=1,nst=2",
-            "rs:iterations=200,leaf=nn",
-            "rs:iterations=200,leaf=nn,rollout_plies=0",
+        # The root player's tree gets every iteration, except the
+        # opponent-view blocks under `ov`: of 13 blocks of 16, blocks 1, 3,
+        # ..., 11.
+        for spec, root_visits in (
+            ("rs:iterations=200,leaf=fit", 200),
+            ("rs:iterations=200,mo=1", 200),
+            ("rs:iterations=200,cheat=1", 200),
+            ("rs:iterations=200,mast_island=1,nst=2", 200),
+            ("rs:iterations=200,mo=1,nst=2,ov=0.5", 200 - 6 * 16),
+            ("rs:iterations=200,leaf=nn", 200),
+            ("rs:iterations=200,leaf=nn,rollout_plies=0", 200),
         ):
             agent = make_agent(spec)
             self.assertIsInstance(agent, RSAgent)
@@ -95,7 +99,7 @@ class KahunaRsTest(unittest.TestCase):
                 self.assertIn(a, s.legal_actions())
                 self.assertEqual(agent.last_iterations, 200)
                 visits = sum(v for v, _ in agent.last_stats.values())
-                self.assertEqual(visits, 200, spec)
+                self.assertEqual(visits, root_visits, spec)
 
     def test_margin_weight_omits_win_rate(self):
         s = check.state_after(check.positions([_random_game(0)], 1, seed=1)[0])

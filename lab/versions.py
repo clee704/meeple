@@ -30,6 +30,7 @@ from lab.builds import HOST_BUILD, WHEEL, split_build
 DEFAULTS = {
     "mo": 0,
     "cheat": 0,
+    "ov": 0,
     "rollout_plies": 10,
     "resample_every": 16,
     "mast_eps": 0.5,

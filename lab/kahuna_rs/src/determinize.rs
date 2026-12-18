@@ -223,6 +223,23 @@ pub fn compile(entries: &[Entry], viewer: usize) -> Flow {
 type Choices = (Vec<u8>, Vec<(usize, u8)>);
 
 impl Flow {
+    /// The approximate heap memory the flow holds, in bytes.
+    pub fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        // A hash table slot holds the entry and one control byte, and at
+        // most 7/8 of the slots are usable.
+        let slot = size_of::<(Key, f64)>() + 1;
+        self.ops.capacity() * size_of::<Op>()
+            + self.unknown.capacity() * size_of::<Counts>()
+            + self
+                .before
+                .iter()
+                .map(|t| t.capacity() * 8 / 7 * slot)
+                .sum::<usize>()
+            + self.finals.capacity() * size_of::<Key>()
+            + self.cumulative.capacity() * size_of::<f64>()
+    }
+
     /// Forward filtering from the initial pile `deck`, thinning to `cap`
     /// states; redone exactly if thinning ruled out every final state.
     fn new(ops: Vec<Op>, deck: Counts, cap: usize) -> Flow {
