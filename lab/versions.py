@@ -91,6 +91,7 @@ COMMITS = [
     "a0e7e6d",
     "fad95a6",
     "2f43ab5",
+    "991a424",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -108,6 +109,7 @@ LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
 OPTION_COMMITS = {
     "mo": "b6555eb",
     "ov": "2f43ab5",
+    "policy": "991a424",
     "cheat": "b0b6559",
     "mast_island": "a0e7e6d",
     "nst": "a0e7e6d",
