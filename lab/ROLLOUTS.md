@@ -84,6 +84,79 @@ As a separate check, symmetric and zero each won all 120 games against
 greedy and all 120 against random at 512 iterations. These 480 games
 used `lab.policy_matches.play_pair` with seed 462 and indices 0–59.
 
+## What the budgets cost
+
+An iteration is one simulation in the search for a single action. It
+visits the tree, may run a rollout, and updates the tree with the
+result. The search starts over at the next action. A turn often takes
+several actions. A forced move skips search.
+
+In the original versus symmetric matches, 512 iterations took 2.75
+and 12.05 ms per action on the Mac. In 60 ms on the Linux server, they
+completed 13,118 and 5,992 iterations per search. The symmetric search
+therefore ran about 12 times as many iterations in the timed match as in
+the 512-iteration match. The cost per iteration varies by position
+and the policy caches reply distributions within each search. Scaling
+the 512-iteration time linearly gives a poor estimate for longer searches.
+
+### Interactive play
+
+The [play page](play.py) uses 20,000 iterations per action by default.
+Both variants ran faster with one game on the server. These are small samples
+using the same setup as below, with one worker and six games per variant
+at 512 iterations and two each at the other budgets.
+
+| Budget | Original ms/action | Symmetric ms/action | Original iterations/search | Symmetric iterations/search |
+|---|---:|---:|---:|---:|
+| 512 iterations | 1.7 | 6.6 | 512 | 512 |
+| 60 ms | 59.8 | 59.0 | 21,336 | 10,920 |
+| 20,000 iterations | 67.0 | 232.1 | 20,000 | 20,000 |
+
+The bot loop sleeps 200 ms between checks. For the first action of a
+turn, the wait depends on when the player moved. Each additional bot
+action normally incurs the whole delay again. The table measures time
+spent choosing an action and excludes that delay and network latency.
+At 60 ms per search, the bot spent about 110 ms thinking per turn.
+At 20,000 iterations, the original spent about 122 ms thinking per
+turn and symmetric about 426 ms.
+
+### Generating training games
+
+These separate self-play timings used the Linux server with 12 workers.
+Each row uses one variant for both seats. Times include forced moves.
+The last column estimates elapsed minutes for a data set the size of
+the policy's original training and validation logs. It divides the time
+spent choosing actions in one game by 12 and multiplies by 7,200, before
+scheduling and logging overhead.
+
+| Variant | Budget per search | ms/action | Seconds/game | Minutes/7,200 games |
+|---|---|---:|---:|---:|
+| original | 512 iterations | 2.58 | 0.28 | 2.8 |
+| symmetric | 512 iterations | 10.33 | 1.11 | 11.1 |
+| original | 2,000 iterations | 10.10 | 1.06 | 10.6 |
+| symmetric | 2,000 iterations | 37.84 | 4.00 | 40.0 |
+| original | 60 ms | 59.38 | 6.34 | 63.4 |
+| symmetric | 60 ms | 59.88 | 6.36 | 63.6 |
+| original | 20,000 iterations | 102.77 | 11.27 | 112.7 |
+| symmetric | 20,000 iterations | 348.57 | 38.33 | 383.3 |
+
+The [original six batches](results/2026-12-16.jsonl) of 1,200 games
+each took 109 minutes in total at 20,000 iterations with related MAST
+variants. Training [policy-v1](POLICY.md#reproduction) again from those
+logs on the Mac took 22.5 seconds including 10.4 seconds preparing the
+data and 11.3 seconds fitting the model for 12 epochs. The model file
+matched byte for byte. Both policy variants use those same weights.
+Changing search budgets affects the cost of generating new examples
+and can change their quality. It adds no work to fitting the same logs.
+
+To reproduce the timings, use the study's Linux wheel and the
+`BASE` and `VARIANTS` settings in [the runner](rollout_study.py) at
+`020ce90`. Use the 100,000-iteration cap for 60 ms searches. Call
+`lab.tournament.play_game((spec, spec, 463, i, True))` for consecutive
+indices from zero. Use 120, 60, 48 and 24 games per variant at 512,
+2,000, 60 ms and 20,000 respectively. Divide the sum of `a_time` and
+`b_time` by total calls for action time or by games for game time.
+
 ## Design and reproduction
 
 The [plan on #37](https://github.com/clee704/meeple/issues/37#issuecomment-7846172674)
