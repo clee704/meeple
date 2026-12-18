@@ -34,11 +34,13 @@ rollouts: an action's MAST mean is averaged with the mean of (previous player
 action, action) once that pair has N samples. `ov=F` (0 off, needs `mo`)
 makes a share F of the sampled worlds opponent-view worlds (#37): the root
 player's hidden cards are redrawn from the opponent's view, and only the
-opponent's tree learns from them, so the simulated opponent no longer
-answers the root player's real hand; the other worlds train only the root
-player's tree. `ov=1` leaves the root player's tree empty (tests only).
+opponent's tree learns from them, while the other worlds train only
+the root player's tree. Replies still pool different opponent hands and
+can fall back to root-trained MAST. `ov=1` leaves the root player's tree empty (tests only).
 `leaf="nn"` scores leaves with the value net in `lab/nn/leaf.bin`
 (`lab/nn_train.py`), or the file given as `nn`.
+`policy=1` samples all opponent moves from the fixed policy-v1 network
+using only the mover's observations. It excludes `mo`, `ov` and `cheat`.
 Build the wheel as `lab/kahuna_rs/README.md` describes.
 """
 
@@ -54,6 +56,7 @@ from meeple.ai.base import Agent
 from meeple.games.kahuna.engine import KahunaState
 
 _WEIGHTS = Path(__file__).with_name("value_weights.json")
+POLICY_WEIGHTS = Path(__file__).parent / "nn" / "policy-v1.bin"
 NN_WEIGHTS = Path(__file__).parent / "nn" / "leaf.bin"
 
 
@@ -61,7 +64,7 @@ def load_nn(path) -> tuple[list[int], list[float]]:
     """Layer widths and flat weights from a `lab/nn_train.py` file."""
     data = Path(path).read_bytes()
     if data[:4] != b"KNN1":
-        raise ValueError(f"{path}: not a leaf net")
+        raise ValueError(f"{path}: not a KNN1 net")
     (n,) = struct.unpack_from("<I", data, 4)
     sizes = list(struct.unpack_from(f"<{n}I", data, 8))
     weights = array("f")
@@ -101,10 +104,14 @@ class RSAgent(Agent):
         nst: int = 0,
         ov: float = 0.0,
         nn: str | None = None,
+        policy: int = 0,
     ):
         # Weights are read here so a refit needs no rebuild.
         weights = json.loads(_WEIGHTS.read_text())
         nn_sizes, nn_weights = load_nn(nn or NN_WEIGHTS) if leaf == "nn" else (None, None)
+        if policy not in (0, 1):
+            raise ValueError(f"unknown opponent policy {policy!r}")
+        policy_sizes, policy_weights = load_nn(POLICY_WEIGHTS) if policy else (None, None)
         self._searcher = kahuna_rs.Searcher(
             iterations=iterations,
             seconds=seconds,
@@ -125,6 +132,8 @@ class RSAgent(Agent):
             ov=float(ov),
             nn_sizes=nn_sizes,
             nn_weights=nn_weights,
+            policy_sizes=policy_sizes,
+            policy_weights=policy_weights,
         )
         # Each searched root action's (visits, summed reward); None after a
         # forced move.

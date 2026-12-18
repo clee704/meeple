@@ -26,6 +26,10 @@
 //! exactly `floor(n * ov)` of the first `n` blocks evenly and draws no
 //! randomness. `ov = 0` runs the original iteration unchanged.
 //!
+//! With `Params::policy`, the root tree follows the sampled opponent moves
+//! in the same world. Only the fixed policy chooses those moves, both in
+//! the tree and in rollouts. The root still selects by UCB and MAST.
+//!
 //! With `Params::cheat` (a diagnostic) every iteration starts from the true
 //! state, both hands included, and the single tree is keyed by an
 //! omniscient viewer, so no key is masked.
@@ -39,6 +43,7 @@ use crate::engine::{
 };
 use crate::eval::{evaluate, logit, NUM_FEATURES};
 use crate::nn::Net;
+use crate::policy::{Policy, Replies};
 use crate::rng::Rng;
 
 const CHANCE: i8 = -1;
@@ -92,11 +97,16 @@ pub struct Params {
     pub nst: u32,
     /// Share of world blocks that are opponent-view worlds (needs `mo`).
     pub ov: f64,
+    /// Fixed legal-move distribution for the non-root player.
+    pub policy: Option<Policy>,
 }
 
 impl Params {
     /// Rejects combinations the search does not support.
     pub fn validate(&self) -> Result<(), String> {
+        if self.policy.is_some() && (self.mo || self.cheat || self.ov != 0.0) {
+            return Err("policy cannot be combined with mo, ov or cheat".into());
+        }
         if self.mo && self.cheat {
             return Err("mo and cheat cannot be combined".into());
         }
@@ -176,6 +186,7 @@ fn sample_chance(s: &mut State, rng: &mut Rng) -> [u16; 3] {
 pub struct Searcher<'a> {
     p: &'a Params,
     rng: Rng,
+    replies: Replies,
     /// One tree per viewer. The single-tree search uses only `trees[me]`.
     trees: [Vec<Node>; 2],
     mast: Vec<(f64, u32)>,
@@ -214,6 +225,7 @@ impl<'a> Searcher<'a> {
         Searcher {
             p,
             rng: Rng::new(seed),
+            replies: Replies::new(seed),
             trees: [Vec::new(), Vec::new()],
             mast: vec![(0.0, 0); MAST_KEYS],
             pairs: if p.nst > 0 {
@@ -264,6 +276,14 @@ impl<'a> Searcher<'a> {
 
     #[inline]
     fn pick(&mut self, s: &State) -> u8 {
+        if s.to_move != self.me {
+            if let Some(policy) = &self.p.policy {
+                // No root-conditioned move scores enter an opponent decision.
+                // Break the root player's run of consecutive rollout moves.
+                self.prev = None;
+                return self.replies.sample(policy, s);
+            }
+        }
         let legal = s.legal_actions();
         let legal = legal.as_slice();
         let a = if self.p.mast_eps <= 0.0 || self.rng.random() < self.p.mast_eps {
@@ -494,8 +514,9 @@ impl<'a> Searcher<'a> {
         a
     }
 
-    /// One iteration under `ov` > 0 in which only `learner`'s tree grows:
-    /// the learner selects in it and it follows chance and the other
+    /// One iteration in which only `learner`'s tree grows. With a fixed
+    /// opponent policy there is no other tree and `pick` handles every reply.
+    /// Under `ov` > 0, the learner selects in it and it follows chance and the other
     /// player's moves. With the root player learning, the opponent's moves
     /// come from its tree read-only (`tree_choice`) until the walk leaves
     /// it, then from the rollout policy. With the opponent learning (an
@@ -506,7 +527,8 @@ impl<'a> Searcher<'a> {
         let mut s = world.clone();
         let mut node = 0u32;
         // The other tree's node while the read-only walk stays on it.
-        let mut other_node = (learner == self.me as usize).then_some(0u32);
+        let mut other_node =
+            (self.p.policy.is_none() && learner == self.me as usize).then_some(0u32);
         self.paths[0].clear();
         self.paths[1].clear();
         self.played.clear();
@@ -732,7 +754,7 @@ impl<'a> Searcher<'a> {
                     }
                 }
             }
-            if !split {
+            if !split && self.p.policy.is_none() {
                 self.iterate(&world);
             } else if opponent_view {
                 self.iterate_split(&world, 1 - me as usize);
@@ -826,7 +848,58 @@ mod tests {
             mast_island: false,
             nst: 0,
             ov: 0.0,
+            policy: None,
         }
+    }
+
+    #[test]
+    fn policy_drives_tree_and_rollout_replies() {
+        // Make the policy always draw blind when the draw is legal.
+        let mut p = params(false, false);
+        let n = crate::policy::INPUTS;
+        let mut weights = vec![0.0; n + 1];
+        weights[2] = 200.0;
+        p.policy = Some(Policy::new(&[n, 1], &weights).unwrap());
+        p.nst = 4;
+        let (s, entries) = replay(&[1, 4, 5, 0, 3, 7, 9, 10, 11]).unwrap();
+        let mut search = Searcher::new(&p, 42);
+        search.search(&s, &entries).unwrap();
+
+        // After the root skips, the opponent has a choice and its only
+        // explored action must be the blind draw. Its MAST stays empty.
+        let skip = search
+            .child(0, 0, player_key(0, crate::engine::SKIP as u8, 0))
+            .unwrap();
+        let replies = &search.trees[0][skip as usize].children;
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].0, player_key(1, DRAW_BLIND as u8, 0));
+        assert!(search.mast[MAST_STRIDE..].iter().all(|&(_, n)| n == 0));
+        assert!(search.pairs[MAST_STRIDE * MAST_KEYS..]
+            .iter()
+            .all(|&(_, n)| n == 0));
+    }
+
+    #[test]
+    fn cached_replies_ignore_root_statistics_and_draw_again() {
+        let mut p = params(false, false);
+        let n = crate::policy::INPUTS;
+        p.policy = Some(Policy::new(&[n, 1], &vec![0.0; n + 1]).unwrap());
+        p.mast_eps = 0.0;
+        let mut a = Searcher::new(&p, 321);
+        let mut b = Searcher::new(&p, 321);
+        let (s, _) = replay(&[1, 4, 5, 0, 3, 7, 9, 10, 11, 139]).unwrap();
+        let legal = s.legal_actions();
+        let mut seen = [false; NUM_ACTIONS];
+        for _ in 0..200 {
+            a.rng.random();
+            a.prev = Some(3);
+            a.mast[MAST_STRIDE + DRAW_BLIND as usize] = (100.0, 1);
+            let action = a.pick(&s);
+            assert_eq!(action, b.pick(&s));
+            assert_eq!(a.prev, None);
+            seen[action as usize] = true;
+        }
+        assert!(legal.as_slice().iter().all(|&i| seen[i as usize]));
     }
 
     /// A decision state where a face-up draw is legal.

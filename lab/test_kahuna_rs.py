@@ -89,6 +89,7 @@ class KahunaRsTest(unittest.TestCase):
             ("rs:iterations=200,mast_island=1,nst=2", 200),
             ("rs:iterations=200,mo=1,nst=2,ov=0.5", 200 - 6 * 16),
             ("rs:iterations=200,leaf=nn", 200),
+            ("rs:iterations=200,leaf=nn,policy=1,nst=4", 200),
             ("rs:iterations=200,leaf=nn,rollout_plies=0", 200),
         ):
             agent = make_agent(spec)

@@ -31,6 +31,7 @@ DEFAULTS = {
     "mo": 0,
     "cheat": 0,
     "ov": 0,
+    "policy": 0,
     "rollout_plies": 10,
     "resample_every": 16,
     "mast_eps": 0.5,
@@ -89,6 +90,7 @@ COMMITS = [
     "5921182",
     "a0e7e6d",
     "fad95a6",
+    "2f43ab5",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -105,6 +107,7 @@ NETS = {
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
 OPTION_COMMITS = {
     "mo": "b6555eb",
+    "ov": "2f43ab5",
     "cheat": "b0b6559",
     "mast_island": "a0e7e6d",
     "nst": "a0e7e6d",

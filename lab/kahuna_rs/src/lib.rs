@@ -9,6 +9,7 @@ mod determinize;
 mod engine;
 mod eval;
 mod nn;
+mod policy;
 mod rng;
 mod search;
 
@@ -19,6 +20,7 @@ use pyo3::types::PyBytes;
 use engine::{replay, State, NUM_ISLANDS};
 use eval::NUM_FEATURES;
 use nn::{encode, Net, NUM_INPUTS};
+use policy::{Observation, Policy};
 use search::{Leaf, Params};
 
 fn err(e: String) -> PyErr {
@@ -34,11 +36,14 @@ fn coefficients(coef: Option<Vec<f64>>) -> PyResult<[f64; NUM_FEATURES]> {
     }
 }
 
-fn net(sizes: Option<Vec<usize>>, weights: Option<Vec<f32>>) -> PyResult<Option<Net>> {
+fn net<const N: usize>(
+    sizes: Option<Vec<usize>>,
+    weights: Option<Vec<f32>>,
+) -> PyResult<Option<nn::Mlp<N>>> {
     match (sizes, weights) {
         (None, None) => Ok(None),
-        (Some(sizes), Some(weights)) => Net::new(&sizes, &weights).map(Some).map_err(err),
-        _ => Err(err("nn_sizes and nn_weights go together".into())),
+        (Some(sizes), Some(weights)) => nn::Mlp::new(&sizes, &weights).map(Some).map_err(err),
+        _ => Err(err("network sizes and weights go together".into())),
     }
 }
 
@@ -73,7 +78,8 @@ impl PySearcher {
         iterations=1000, seconds=None, c=1.0, rollout="trunc", rollout_plies=10,
         eval_scale=10.0, margin_weight=0.0, resample_every=16, mast_eps=0.5,
         leaf="heuristic", coef=None, intercept=0.0, mo=false, cheat=false,
-        mast_island=false, nst=0, ov=0.0, nn_sizes=None, nn_weights=None
+        mast_island=false, nst=0, ov=0.0, nn_sizes=None, nn_weights=None,
+        policy_sizes=None, policy_weights=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -96,6 +102,8 @@ impl PySearcher {
         ov: f64,
         nn_sizes: Option<Vec<usize>>,
         nn_weights: Option<Vec<f32>>,
+        policy_sizes: Option<Vec<usize>>,
+        policy_weights: Option<Vec<f32>>,
     ) -> PyResult<Self> {
         let random_rollout = match rollout {
             "trunc" => false,
@@ -138,6 +146,7 @@ impl PySearcher {
             mast_island,
             nst,
             ov,
+            policy: net(policy_sizes, policy_weights)?,
         };
         params.validate().map_err(err)?;
         Ok(PySearcher { params })
@@ -293,6 +302,41 @@ fn encode_game<'py>(
     Ok((PyBytes::new(py, &bytes), movers, logits, winner))
 }
 
+fn decision(history: &[i64]) -> PyResult<State> {
+    let (s, _) = replay(history).map_err(err)?;
+    if s.is_terminal() || s.is_pending() {
+        return Err(err("policy needs a player to move".into()));
+    }
+    Ok(s)
+}
+
+/// Legal actions in engine order and one feature row per action.
+#[pyfunction]
+fn policy_inputs(py: Python<'_>, history: Vec<i64>) -> PyResult<(Vec<u8>, Bound<'_, PyBytes>)> {
+    let s = decision(&history)?;
+    let features = Observation::new(&s).features();
+    let legal = s.legal_actions().as_slice().to_vec();
+    let mut bytes = Vec::with_capacity(legal.len() * policy::INPUTS * 4);
+    for &a in &legal {
+        for v in features.encode(a) {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    Ok((legal, PyBytes::new(py, &bytes)))
+}
+
+/// Reply probabilities for the player about to move in this history.
+#[pyfunction]
+fn policy_probs(
+    history: Vec<i64>,
+    sizes: Vec<usize>,
+    weights: Vec<f32>,
+) -> PyResult<Vec<(u8, f32)>> {
+    let s = decision(&history)?;
+    let policy = Policy::new(&sizes, &weights).map_err(err)?;
+    Ok(policy.probabilities(&Observation::new(&s), s.legal_actions().as_slice()))
+}
+
 /// The net's logit that the player to move wins after `history`.
 #[pyfunction]
 fn nn_logit(history: Vec<i64>, nn_sizes: Vec<usize>, nn_weights: Vec<f32>) -> PyResult<f32> {
@@ -351,6 +395,9 @@ fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resample_hands, m)?)?;
     m.add_function(wrap_pyfunction!(encode_game, m)?)?;
     m.add_function(wrap_pyfunction!(nn_logit, m)?)?;
+    m.add_function(wrap_pyfunction!(policy_inputs, m)?)?;
+    m.add_function(wrap_pyfunction!(policy_probs, m)?)?;
+    m.add("POLICY_INPUTS", policy::INPUTS)?;
     m.add("NUM_INPUTS", NUM_INPUTS)?;
     // Whether `resample` draws from the exact posterior, for Python code
     // from before SAMPLER.

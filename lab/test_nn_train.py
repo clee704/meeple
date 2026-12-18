@@ -27,6 +27,7 @@ if HAVE_DEPS:
 if HAVE_DEPS:
     from lab import nn_train
     from lab.nn_train import PARITY, check_rust, mlp, publish, save_nn
+    from lab.policy_train import example
     from lab.tournament import play_game
 
 
@@ -142,6 +143,20 @@ class CheckRustTest(unittest.TestCase):
         with open(plain, "wb"):
             pass
         self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), stat.S_IMODE(os.stat(plain).st_mode))
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
+class PolicyTargetsTest(unittest.TestCase):
+    def test_visits_follow_action_ids_and_allow_unvisited_moves(self):
+        history = [1, 4, 5, 0, 3, 7, 2, 9, 10]
+        legal, _ = kahuna_rs.policy_inputs(history)
+        actions = [*history, 135]
+        decision = {"t": len(history), "stats": [[139, 1, 0], [135, 3, 0]]}
+        _, target, chosen = example(actions, decision)
+        self.assertEqual(legal[chosen], 135)
+        self.assertEqual(target[chosen], 0.9375)
+        self.assertEqual(target[legal.index(139)], 0.0625)
+        self.assertEqual(target.sum(), 1)
 
 
 if __name__ == "__main__":
