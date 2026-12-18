@@ -8,11 +8,51 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lab._env import have_kahuna_rs
+from lab.distill_study import AFTER, BEFORE, change, gap
 from lab.policy_matches import BASE, play_pair
 from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, report, study, verdict
 
 
 class StoppingTest(unittest.TestCase):
+    def test_change_uses_matching_deals_including_draws(self):
+        before = [(1, 1), (0, 0.5), (0, 1), (0, 0)]
+        after = [(0, 0), (0.5, 0.5), (0.5, 1), (1, 1)]
+        result = change(before, after)
+        self.assertEqual(result["change_counts"], [1, 0, 0, 0, 0, 2, 0, 0, 1])
+        self.assertEqual(result["change"], 0.125)
+        self.assertEqual(result["verdict"], "continue")
+        self.assertEqual(change(before * 300, after * 300)["verdict"], "narrower")
+        self.assertEqual(change(after * 300, before * 300)["verdict"], "wider")
+        with self.assertRaises(ValueError):
+            change(before, after[:-1])
+
+    def test_gap_reuses_completed_deals_and_extends_both_matched_samples(self):
+        first = []
+        second = []
+
+        def deal(job):
+            match, _, _, i = job
+            (first if match == BEFORE else second).append(i)
+            # Opposite results for half the initial deals. Each tree wins
+            # overall, but the interval on the difference needs more deals.
+            win = i < 2400 and i % 4 == int(match == AFTER)
+            return (win, win, 1, 1, 1, 1, 4096, 1, 4096, 1)
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch("lab.distill_study.ProcessPoolExecutor", ThreadPoolExecutor),
+            patch("lab.distill_study.play", deal),
+            contextlib.redirect_stdout(None),
+        ):
+            out = Path(d) / "out.jsonl"
+            gap(1, out, [(1, 1, 1, 1, 1, 1, 4096, 1, 4096, 1)])
+            rows = list(map(json.loads, out.read_text().splitlines()))
+        self.assertEqual(rows[2]["verdict"], "continue")
+        self.assertEqual(rows[-1]["verdict"], "within four points")
+        self.assertEqual(rows[-1]["change"], 0.0)
+        self.assertEqual([0, *first], second)
+        self.assertEqual(second, list(range(rows[-1]["pairs"])))
+
     def test_bound_inverts_average_capital_at_the_deal_level(self):
         counts = [24, 2, 70, 0, 104]
         lo, hi = interval(counts)

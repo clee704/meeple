@@ -17,6 +17,9 @@ VARIANTS = {
     "root_mean": ",policy=1,rollout=root_mean",
     "root_visits": ",policy=1,rollout=root_visits",
 }
+for version in (1, 2, 3):
+    VARIANTS[f"tree{version}"] = f",policy={version},rollout=policy"
+    VARIANTS[f"root{version}"] = f",policy={version},rollout=root_mean"
 BUDGETS = {
     "time": ("iterations=100000,seconds=0.06", 460),
     "count": ("iterations=512", 461),
@@ -38,12 +41,13 @@ def lower(counts, threshold):
     factor has expectation one. The equally weighted mixture therefore
     crosses the threshold with probability at most 1/threshold, at any look.
     """
+    steps = len(counts) - 1
     lo, hi = 0.0, 1.0
     for _ in range(45):
         m = (lo + hi) / 2
         capital = 0.0
         for f in FRACTIONS:
-            log_value = sum(n * math.log(1 - f + f * i / (4 * m)) for i, n in enumerate(counts))
+            log_value = sum(n * math.log(1 - f + f * i / (steps * m)) for i, n in enumerate(counts))
             # A single bet this large already rejects m. Avoid overflow.
             capital += math.exp(min(log_value, 30))
         if capital >= threshold * len(FRACTIONS):
