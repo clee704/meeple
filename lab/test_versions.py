@@ -114,6 +114,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-policy1-rolloutpolicy",
             "nn4-search-512-c2-policy1-rolloutroot_mean",
             "nn4-search-512-c2-policy1-rolloutroot_visits",
+            "nn4-search-4096-c2-policy2-rolloutpolicy",
         ):
             self.assertEqual(name(spec(n), NOW), n)
             self.assertEqual(name(spec(n), "2026-12-11T12:00:00"), n)
@@ -134,6 +135,8 @@ class SpecTest(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "never samples", refuse, version)
 
     def test_commit(self):
+        with self.assertRaisesRegex(ValueError, "unknown opponent policy"):
+            commit("fit-512-c2-policy999")
         cases = {
             "heur-2k-c1": "3b8cd13",
             "fit-2k-c1": "e5d8a59",
@@ -152,6 +155,7 @@ class SpecTest(unittest.TestCase):
             "nn4-search-20k-c2-policy1-rolloutpolicy-exact": "176adc2",
             "nn4-search-512-c2-policy1-rolloutroot_mean-exact": "164e4eb",
             "nn4-search-512-c2-policy1-rolloutroot_visits-exact": "164e4eb",
+            "nn4-search-4096-c2-policy2-rolloutpolicy-exact": "0c7bc91",
         }
         for n, c in cases.items():
             self.assertEqual(commit(n), c, n)

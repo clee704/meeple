@@ -78,6 +78,15 @@ class PolicyTest(unittest.TestCase):
             self.assertNotIn(result, results)
             results.append(result)
 
+    def test_policy_versions_use_distinct_weights(self):
+        history = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+        results = []
+        for version in (1, 2):
+            agent = RSAgent(iterations=128, policy=version, rollout="policy")
+            result = agent._searcher.search(history, 37)
+            self.assertNotIn(result, results)
+            results.append(result)
+
     def test_root_only_choices_share_simulations_but_rank_moves_differently(self):
         history = [1, 4, 5, 0, 3, 7, 9, 10, 11]
         results = []

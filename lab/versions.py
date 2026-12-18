@@ -94,6 +94,7 @@ COMMITS = [
     "991a424",
     "176adc2",
     "164e4eb",
+    "0c7bc91",
 ]
 NETS = {
     "nn0": ("leaf-v0.bin", "c53c9dc"),
@@ -108,10 +109,10 @@ NETS = {
     "nn4-search-256": ("leaf-v4-search-256.bin", "5921182"),
 }
 LEAF_COMMITS = {"heur": "3b8cd13", "fit": "e5d8a59"}
+POLICY_COMMITS = {1: "991a424", 2: "0c7bc91"}
 OPTION_COMMITS = {
     "mo": "b6555eb",
     "ov": "2f43ab5",
-    "policy": "991a424",
     "cheat": "b0b6559",
     "mast_island": "a0e7e6d",
     "nst": "a0e7e6d",
@@ -230,6 +231,10 @@ def commit(version: str) -> str:
     leaf, _, _, opts = _parse(version)
     need = [NETS[leaf][1] if leaf in NETS else LEAF_COMMITS[leaf]]
     need += [OPTION_COMMITS.get(k, COMMITS[0]) for k in opts]
+    if policy := opts.get("policy"):
+        if policy not in POLICY_COMMITS:
+            raise ValueError(f"unknown opponent policy {policy!r}")
+        need.append(POLICY_COMMITS[policy])
     if opts.get("rollout") == "policy":
         need.append("176adc2")
     if opts.get("rollout") in ("root_mean", "root_visits"):
