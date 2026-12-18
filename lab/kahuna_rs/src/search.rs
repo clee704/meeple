@@ -29,7 +29,8 @@
 //! With `Params::policy`, the root tree follows the sampled opponent moves
 //! in the same world. Only the fixed policy chooses those moves, both in
 //! the tree and in rollouts. The root selects by UCB in the tree and can
-//! also use the policy during rollouts.
+//! also use the policy during rollouts. Root-only search starts that
+//! rollout immediately after the candidate action, even on repeat visits.
 //!
 //! With `Params::cheat` (a diagnostic) every iteration starts from the true
 //! state, both hands included, and the single tree is keyed by an
@@ -73,6 +74,18 @@ pub enum Rollout {
     Random,
     Trunc,
     Policy,
+    RootMean,
+    RootVisits,
+}
+
+impl Rollout {
+    fn root_only(self) -> bool {
+        matches!(self, Self::RootMean | Self::RootVisits)
+    }
+
+    fn uses_policy(self) -> bool {
+        self == Self::Policy || self.root_only()
+    }
 }
 
 #[derive(Clone)]
@@ -112,8 +125,8 @@ pub struct Params {
 impl Params {
     /// Rejects combinations the search does not support.
     pub fn validate(&self) -> Result<(), String> {
-        if self.rollout == Rollout::Policy && self.policy.is_none() {
-            return Err("rollout=policy needs an opponent policy".into());
+        if self.rollout.uses_policy() && self.policy.is_none() {
+            return Err("a two-sided rollout needs an opponent policy".into());
         }
         if self.policy.is_some() && (self.mo || self.cheat || self.ov != 0.0) {
             return Err("policy cannot be combined with mo, ov or cheat".into());
@@ -296,7 +309,7 @@ impl<'a> Searcher<'a> {
                 self.prev = None;
                 return self.replies.sample(policy, s);
             }
-            if self.p.rollout == Rollout::Policy {
+            if self.p.rollout.uses_policy() {
                 return self.own_rollouts.sample(policy, s);
             }
         }
@@ -565,7 +578,9 @@ impl<'a> Searcher<'a> {
             let mover = s.to_move;
             let action = if mover as usize == learner {
                 let (action, child, new) = self.select(learner, node, &s, mover);
-                expanded = new;
+                // Root-only search reuses the candidate's UCB statistics
+                // but never adds a second decision or chance node.
+                expanded = new || self.p.rollout.root_only();
                 self.paths[learner].push(child);
                 node = child;
                 let k = self.mast_key(&s, action);
@@ -717,7 +732,8 @@ impl<'a> Searcher<'a> {
     }
 
     /// Searches the decision at the end of `history` (a player, not chance,
-    /// to move) and returns the most-visited legal action, ties at random.
+    /// to move). Return the most visited action, or the highest mean reward
+    /// for RootMean. Break ties at random.
     pub fn search(&mut self, state: &State, entries: &[Entry]) -> Result<Outcome, String> {
         let me = state.to_move;
         self.me = me;
@@ -786,22 +802,26 @@ impl<'a> Searcher<'a> {
             }
         }
         let mut best = Vec::new();
-        let mut best_visits: i64 = -1;
+        let mut best_score = f64::NEG_INFINITY;
         let mut root = Vec::new();
         for &a in &legal {
             let v = match self.child(me as usize, 0, player_key(me, a, me)) {
                 Some(child) => {
                     let ch = &self.trees[me as usize][child as usize];
                     root.push((a, ch.visits, ch.reward));
-                    ch.visits as i64
+                    if self.p.rollout == Rollout::RootMean {
+                        ch.reward / ch.visits as f64
+                    } else {
+                        ch.visits as f64
+                    }
                 }
-                None => 0,
+                None => f64::NEG_INFINITY,
             };
-            if v > best_visits {
+            if v > best_score {
                 best.clear();
                 best.push(a);
-                best_visits = v;
-            } else if v == best_visits {
+                best_score = v;
+            } else if v == best_score {
                 best.push(a);
             }
         }
@@ -897,26 +917,31 @@ mod tests {
     }
 
     #[test]
-    fn symmetric_rollouts_sample_each_seat_but_root_tree_still_explores() {
+    fn two_sided_rollouts_sample_each_seat_but_the_root_still_explores() {
         let mut p = params(false, false);
-        p.rollout = Rollout::Policy;
-        assert!(p.validate().is_err());
         let n = crate::policy::INPUTS;
         let mut weights = vec![0.0; n + 1];
         weights[2] = 200.0; // force blind draws
-        p.policy = Some(Policy::new(&[n, 1], &weights).unwrap());
         p.rollout_plies = 2;
         p.iterations = 100;
         let (s, entries) = replay(&[1, 4, 5, 0, 3, 7, 9, 10, 11]).unwrap();
-        let mut search = Searcher::new(&p, 42);
-        // A blind draw on each side leaves the heuristic unchanged.
-        for _ in 0..20 {
-            assert_eq!(search.rollout(s.clone()), 0.0);
-            assert!(search.played.is_empty());
+        for mode in [Rollout::Policy, Rollout::RootMean, Rollout::RootVisits] {
+            p.rollout = mode;
+            p.policy = None;
+            assert!(p.validate().is_err());
+            p.policy = Some(Policy::new(&[n, 1], &weights).unwrap());
+            let mut search = Searcher::new(&p, 42);
+            // A blind draw on each side leaves the heuristic unchanged.
+            for _ in 0..20 {
+                assert_eq!(search.rollout(s.clone()), 0.0);
+                assert!(search.played.is_empty());
+            }
+            let result = search.search(&s, &entries).unwrap();
+            assert_eq!(result.root.len(), s.legal_actions().len);
+            assert_eq!(result.root.iter().map(|r| r.1).sum::<u32>(), 100);
+            let depth_one = search.trees[0].len() == result.root.len() + 1;
+            assert_eq!(depth_one, mode != Rollout::Policy);
         }
-        let result = search.search(&s, &entries).unwrap();
-        assert_eq!(result.root.len(), s.legal_actions().len);
-        assert_eq!(result.root.iter().map(|r| r.1).sum::<u32>(), 100);
     }
 
     #[test]

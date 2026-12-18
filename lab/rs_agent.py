@@ -43,6 +43,10 @@ can fall back to root-trained MAST. `ov=1` leaves the root player's tree empty (
 using only the mover's observations. It excludes `mo`, `ov` and `cheat`.
 With `policy=1,rollout=policy`, the same network samples the root player's
 rollout moves from that player's observations. Tree selection stays UCB.
+`policy=1,rollout=root_mean` uses UCB only to allocate simulations at the
+root. After the candidate action both seats sample from the policy. The
+highest mean reward wins. `rollout=root_visits` uses the same simulations
+and returns the most visited move, like the full tree.
 `policy=1,rollout_plies=0` evaluates the leaf after resolving pending chance.
 Build the wheel as `lab/kahuna_rs/README.md` describes.
 """

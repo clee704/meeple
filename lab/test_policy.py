@@ -75,6 +75,27 @@ class PolicyTest(unittest.TestCase):
             self.assertNotIn(result, results)
             results.append(result)
 
+    def test_root_only_choices_share_simulations_but_rank_moves_differently(self):
+        history = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+        results = []
+        for mode in ("root_mean", "root_visits"):
+            agent = RSAgent(
+                iterations=128,
+                policy=1,
+                rollout=mode,
+                leaf="nn",
+                nn="lab/nn/leaf-v4-search.bin",
+                c=2,
+            )
+            results.append(agent._searcher.search(history, 4))
+        (mean, _, stats), (visits, _, other) = results
+        self.assertEqual(stats, other)
+        counts = {a: n for a, n, _ in stats}
+        values = {a: reward / n for a, n, reward in stats}
+        self.assertEqual(values[mean], max(values.values()))
+        self.assertEqual(counts[visits], max(counts.values()))
+        self.assertLess(counts[mean], counts[visits])
+
     def test_prediction_splits_top_ties(self):
         self.assertEqual(score({1: 0.5, 2: 0.5}, 2)[0], 0.5)
         self.assertEqual(score({1: 0.6, 2: 0.4}, 2)[0], 0)

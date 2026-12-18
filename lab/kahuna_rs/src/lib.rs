@@ -109,6 +109,8 @@ impl PySearcher {
             "trunc" => Rollout::Trunc,
             "random" => Rollout::Random,
             "policy" => Rollout::Policy,
+            "root_mean" => Rollout::RootMean,
+            "root_visits" => Rollout::RootVisits,
             _ => return Err(err(format!("unknown rollout {rollout:?}"))),
         };
         let leaf = match leaf {
