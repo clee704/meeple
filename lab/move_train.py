@@ -1,4 +1,4 @@
-"""Time on-policy move learning for Kahuna. See Ataraxos supplement §S3.4.
+"""Train an on-policy move network for Kahuna. See Ataraxos supplement §S3.4.
 
 The acting seat sees the public board and its own hand. A shared transformer
 predicts legal move logits and win/loss/draw logits. Use uniform legal moves
@@ -117,6 +117,16 @@ def collect(env, net, size, steps, device):
 
 
 def train(args):
+    snapshots = set(args.snapshots)
+    if snapshots and (not args.out or min(snapshots) < 1 or max(snapshots) >= args.iterations):
+        raise ValueError("intermediate snapshots need --out and iterations before the final one")
+    paths = {}
+    if args.out:
+        paths = {i: args.out.with_stem(f"{args.out.stem}-i{i}") for i in snapshots}
+        paths[args.iterations] = args.out
+        for path in paths.values():
+            if path.exists():
+                raise FileExistsError(path)
     device = torch.device(args.device)
     torch.manual_seed(args.seed)
     env = kahuna_rs.SelfPlay(args.batch, args.seed)
@@ -132,6 +142,8 @@ def train(args):
                 width=args.width,
                 layers=args.layers,
                 seed=args.seed,
+                iterations=args.iterations,
+                snapshots=sorted(snapshots),
                 torch=torch.__version__,
                 parameters=sum(p.numel() for p in model.parameters()),
             )
@@ -184,9 +196,19 @@ def train(args):
                 reserved_mib=torch.cuda.max_memory_reserved() / 2**20,
             )
         print(json.dumps(report), flush=True)
-    if args.out:
-        with args.out.open("xb") as f:
-            torch.save(dict(width=args.width, layers=args.layers, model=average.state_dict()), f)
+        if i in paths:
+            with paths[i].open("xb") as f:
+                torch.save(
+                    dict(
+                        width=args.width,
+                        layers=args.layers,
+                        iteration=i,
+                        seed=args.seed,
+                        model=average.state_dict(),
+                        current=model.state_dict(),
+                    ),
+                    f,
+                )
 
 
 def main():
@@ -199,7 +221,14 @@ def main():
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--seed", type=int, default=37)
     parser.add_argument(
-        "--out", type=Path, help="save the exponential moving average for evaluation"
+        "--out", type=Path, help="save the final moving average and current weights for evaluation"
+    )
+    parser.add_argument(
+        "--snapshots",
+        type=int,
+        nargs="+",
+        default=(),
+        help="save these earlier iterations next to --out",
     )
     args = parser.parse_args()
     if min(args.iterations, args.steps, args.batch, args.layers, args.width) < 1 or args.width % 4:

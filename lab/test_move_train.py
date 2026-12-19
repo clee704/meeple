@@ -89,11 +89,20 @@ class MoveTest(unittest.TestCase):
                     steps=18,
                     width=16,
                     layers=1,
-                    iterations=1,
+                    iterations=2,
+                    snapshots=[1],
                     out=path,
                 )
             )
             checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+            first = torch.load(path.with_stem("test-i1"), map_location="cpu", weights_only=True)
+            self.assertEqual((first["iteration"], checkpoint["iteration"]), (1, 2))
+            key = "head.1.weight"
+            self.assertFalse(torch.equal(first["current"][key], checkpoint["current"][key]))
+            torch.testing.assert_close(
+                checkpoint["model"][key],
+                first["model"][key].lerp(checkpoint["current"][key], 0.001),
+            )
         after = MoveNet(checkpoint["width"], checkpoint["layers"])
         after.load_state_dict(checkpoint["model"])
         raw = kahuna_rs.SelfPlay(4, 37).observe()
