@@ -692,6 +692,10 @@ with a shared policy and outcome transformer trained from self-play.
 One RTX 5070 sustained 214,292 decisions per second across 1,536 games.
 This measures the cost of move learning before fitting a belief network.
 
+The [Gravel validation on Kuhn](GRAVEL.md) shares the mirror update and
+regularized backup with Kahuna. It checks exact and learned continuation
+values against exhaustive best responses.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
