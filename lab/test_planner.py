@@ -9,6 +9,14 @@ from meeple.games.kahuna.engine import DRAW_BLIND
 
 @unittest.skipUnless(have_kahuna_rs(), "needs the kahuna_rs wheel")
 class PlannerTest(unittest.TestCase):
+    def test_variance_interval_pairs_the_two_estimates_per_game(self):
+        from lab.plan_variance import summarize
+
+        # Constant within-game change, despite different noise levels across games.
+        r = summarize([(0.25, 0.125), (0.5, 0.375)])
+        self.assertEqual(r["approx_ci95"], [-0.125, -0.125])
+        self.assertEqual((r["independent"], r["coupled"]), (0.375, 0.25))
+
     def test_sampled_action_and_all_values_ignore_private_cards(self):
         hands = ([1, 4, 5, x, 3, 7, 9, 10, 11] for x in (0, 8))
         left, right = hands
