@@ -47,12 +47,17 @@ class Kuhn:
                     reach[h + symbol] = child
         return reach
 
-    def update(self, policy, alpha, eta, cutoff):
+    def update(self, policy, alpha, eta, cutoff, *, leaf=None):
         """Condition on the acting card before improving any strategy."""
         reach = self.reaches(policy)
         values = self.payoff.copy()
         new = {}
         for h, p in reversed(self.actor.items()):
+            if leaf is not None and h == "pb":
+                # Seat 1 acts immediately above the cutoff. The predictor
+                # returns seat-zero utilities conditional on either hand.
+                values[h] = leaf[1, self.cards[1]]
+                continue
             sign = 1 - 2 * p
             rows = sign * np.stack([values[h + a] for a in ("p", "b")], axis=1)
             # A fixed private history makes the mover's own reach cancel.
@@ -70,6 +75,10 @@ class Kuhn:
                 improved, backed = kahuna_rs.gravel_node(prior, q, w, eta, alpha)
                 new[h][card] = prior if cutoff and h == "pb" else improved
                 values[h][ids] = sign * np.array(backed)
+            if leaf is not None and h == "p":
+                # For the root backup, replace the bet branch by the value
+                # conditional on seat zero's card. Keep seat one's KL term.
+                values[h] += policy[h][self.cards[1], 1] * (leaf[0, self.cards[0]] - values["pb"])
         return new
 
     def expected(self, policy):
