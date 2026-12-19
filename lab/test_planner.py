@@ -21,6 +21,7 @@ class PlannerTest(unittest.TestCase):
             "paired",
             "halve",
             "shallow",
+            "learned",
             "coupled",
         ):
             planner = make_agent(f"plan:method={method},budget=4,width=2")
@@ -41,6 +42,17 @@ class PlannerTest(unittest.TestCase):
         self.assertGreater(len(values[0]), 1)
         for a, q in values[0].items():
             self.assertAlmostEqual(q, values[1][a], places=12)
+
+    def test_learned_gravel_reduces_to_ataraxos_at_one_update(self):
+        h = [1, 4, 5, 0, 3, 7, 9, 10, 11, 135, 2]
+        a = make_agent("plan:method=ataraxos,budget=256")
+        b = make_agent("plan:method=learned,budget=256,width=1")
+        left, right = a.decide(h, 42), b.decide(h, 42)
+        self.assertEqual(left[0], right[0])
+        for x, y in zip(left[1], right[1], strict=True):
+            self.assertEqual(x[0], y[0])
+            self.assertAlmostEqual(x[1], y[1], places=12)
+            self.assertAlmostEqual(x[2], y[2], places=12)
 
     def test_one_ply_sequence_average_matches_the_closed_form(self):
         import math

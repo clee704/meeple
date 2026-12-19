@@ -80,18 +80,6 @@ impl Planner {
                 )?;
                 return Ok((d.action, d.rows));
             }
-            if method == "shallow" {
-                let count = budget.div_ceil(s.legal_actions().len);
-                let deals = draw(
-                    &entries,
-                    s.to_move,
-                    count,
-                    Model::History(&self.policy),
-                    &mut rng,
-                )?;
-                let d = crate::gravel::shallow(self, &deals, width, &mut rng)?;
-                return Ok((d.action, d.rows));
-            }
             if method == "gravel" {
                 let deals = draw(
                     &entries,
@@ -104,9 +92,14 @@ impl Planner {
                 return Ok((result.action, result.rows));
             }
             let count = budget.div_ceil(s.legal_actions().len);
-            let model = self.belief.as_ref().map_or(Model::Cards, Model::Hand);
+            let model = if method == "shallow" {
+                Model::History(&self.policy)
+            } else {
+                self.belief.as_ref().map_or(Model::Cards, Model::Hand)
+            };
             let deals = draw(&entries, s.to_move, count, model, &mut rng)?;
             let decision = match method {
+                "shallow" | "learned" => crate::gravel::shallow(self, &deals, width, &mut rng)?,
                 "ataraxos" => {
                     let worlds: Vec<_> = deals.into_iter().map(|d| (d.state, d.weight)).collect();
                     ataraxos::search(
