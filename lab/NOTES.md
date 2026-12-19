@@ -677,6 +677,16 @@ scored 53.61% against the default at 60 ms and 65.25% at 512 iterations.
 It also beat `policy=1` alone at both budgets. Skipping rollouts lost
 to every alternative at both budgets.
 
+### Regularized search
+
+The [paired rollout study](PLANNING.md) compares Kahuna adaptations of
+Ataraxos and Gravel with root search using common random numbers and
+sequential halving. With the v3 policy and NN4 frozen,
+`plan:method=paired,budget=840,eta=250` beat both tuned controls in the
+repeat. At 420 evaluations it tied both within three percentage points
+at about 47% of their decision time. The uncertainty-based ranking
+variant tied the v3 tree at the larger budget.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
