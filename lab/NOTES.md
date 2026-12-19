@@ -699,6 +699,9 @@ current weights without search scored 67.88% against paired search at
 Both results use fresh deals and one training seed. This policy plays
 as `mako-v1`. The [history experiment](HISTORY.md) compares it with a
 transformer that also reads the entire visible move sequence.
+The [follow-up](MOVE_SERIES.md) restores missing position features,
+tests a 32-action window across three seeds and uses the chosen
+policy to learn hidden cards and search.
 
 The [Gravel validation on Kuhn](GRAVEL.md) shares the mirror update and
 regularized backup with Kahuna. It checks exact and learned continuation
