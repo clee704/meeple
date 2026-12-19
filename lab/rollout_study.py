@@ -74,6 +74,9 @@ def verdict(lo, hi):
 
 def play(job):
     match, budget, seed, index = job
+    if budget is None:
+        # Fully specified agents can have different units of work.
+        return play_pair(*match, seed, index)
     a, b = (f"{BASE},{budget}{VARIANTS[name]}" for name in match)
     return play_pair(a, b, seed, index, count_searches=True)
 
@@ -84,8 +87,8 @@ def report(rows, threshold=THRESHOLD):
     for x, y, *_ in rows:
         counts[int(2 * (x + y))] += 1
     lo, hi = interval(counts, threshold)
-    _, _, ta, na, tb, nb, ia, sa, ib, sb = map(sum, zip(*rows, strict=True))
-    return {
+    _, _, ta, na, tb, nb, *searches = map(sum, zip(*rows, strict=True))
+    result = {
         "pairs": len(rows),
         "pair_counts": counts,
         "wld": [results.count(x) for x in (1, 0, 0.5)],
@@ -93,8 +96,11 @@ def report(rows, threshold=THRESHOLD):
         "interval": [lo, hi],
         "verdict": verdict(lo, hi),
         "seconds_per_call": [ta / na, tb / nb],
-        "iterations_per_search": [ia / sa, ib / sb],
     }
+    if searches:
+        ia, sa, ib, sb = searches
+        result["iterations_per_search"] = [ia / sa, ib / sb]
+    return result
 
 
 def study(mode, workers, out, *, root_only=False):

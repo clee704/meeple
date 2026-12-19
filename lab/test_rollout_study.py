@@ -10,10 +10,18 @@ from unittest.mock import patch
 from lab._env import have_kahuna_rs
 from lab.distill_study import AFTER, BEFORE, change, gap
 from lab.policy_matches import BASE, play_pair
-from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, report, study, verdict
+from lab.rollout_study import FRACTIONS, THRESHOLD, VARIANTS, interval, play, report, study, verdict
 
 
 class StoppingTest(unittest.TestCase):
+    def test_mixed_agents_report_time_without_iteration_counts(self):
+        pair = play((("greedy", "random"), None, 45, 0))
+        self.assertEqual(pair[:2], play_pair("greedy", "random", 45, 0)[:2])
+        r = report([pair])
+        self.assertEqual(r["score"], sum(pair[:2]) / 2)
+        self.assertEqual(r["seconds_per_call"], [pair[2] / pair[3], pair[4] / pair[5]])
+        self.assertNotIn("iterations_per_search", r)
+
     def test_change_uses_matching_deals_including_draws(self):
         before = [(1, 1), (0, 0.5), (0, 1), (0, 0)]
         after = [(0, 0), (0.5, 0.5), (0.5, 1), (1, 1)]
