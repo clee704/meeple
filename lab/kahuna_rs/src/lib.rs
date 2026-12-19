@@ -14,6 +14,7 @@ mod gravel;
 mod nn;
 mod policy;
 mod posterior;
+mod race;
 mod research;
 mod rng;
 mod search;
