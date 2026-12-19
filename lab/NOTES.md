@@ -518,7 +518,7 @@ samples, averages its mean with the move's own. Same settings as above:
   per move; with MAST eps 0.25 the gain is about +25 Elo and significant.
   The two gains do not add up.
 - `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
-  `nn4-search-20k-c2-nst4` (2661) as the strongest agent; the two have not
+  `nn4-search-20k-c2-nst4` (2661) as the strongest agent in that round; the two have not
   played each other. Its `-exact` twin is the play page's default opponent.
 
 ### Elo
@@ -535,6 +535,8 @@ differences between nearby versions are tighter: v2 over v1 (+45) rests on
 
 | Version | Elo | ±95% |
 |---|---:|---:|
+| mako-v1 | 2833 | 107 |
+| nn4-search-20k-c2-mo-ov0.25-mast0.25-nst4-exact | 2676 | 105 |
 | nn4-search-20k-c2-mast0.25-nst4 | 2656 | 103 |
 | nn4-search-20k-c2-mast0.25 | 2654 | 107 |
 | nn4-search-20k-c2-mast0.25-nst4-exact | 2648 | 105 |
@@ -694,8 +696,9 @@ The [move training experiment](MOVE_TRAINING.md) trained a shared policy
 and outcome transformer in 77.9 minutes on one RTX 5070. Sampling its
 current weights without search scored 67.88% against paired search at
 4,200 evaluations and 66.38% against the v3 tree at 4,800 iterations.
-Both results use fresh deals and one training seed. This policy is the
-next baseline for search with the new weights.
+Both results use fresh deals and one training seed. This policy plays
+as `mako-v1`. The [history experiment](HISTORY.md) compares it with a
+transformer that also reads the entire visible move sequence.
 
 The [Gravel validation on Kuhn](GRAVEL.md) shares the mirror update and
 regularized backup with Kahuna. It checks exact and learned continuation
@@ -884,13 +887,17 @@ sampler crash that stopped round 3 self-play. Round 4 gained only 0.519
 data, other rollout lengths and other MAST epsilons did not beat it
 significantly. N-gram selection in rollouts (a0e7e6d) with MAST eps 0.25
 gained about +25 Elo: `nn4-search-20k-c2-mast0.25-nst4` (Elo 2656) ties
-`nn4-search-20k-c2-nst4` (Elo 2661) as the strongest agent. The sampler
+`nn4-search-20k-c2-nst4` (Elo 2661) in that round. The sampler
 now draws hidden cards from the exact posterior, and runs from then on are
 named `-exact`; the play page's default is
 `nn4-search-20k-c2-mast0.25-nst4-exact` (Elo 2648), which plays as
 strongly as the old sampler's agent ("Exact sampler"). Opponent-view worlds
 with a small share (`mo=1,ov=0.125` or `ov=0.25`) beat it by 26 Elo at
 20,000 iterations ("Opponent-view worlds"); the other rollout settings of
-the round-robin in "Elo" do not beat it significantly. Rate an
-`ov` agent (step 5), then test whether
-[the fixed policy](POLICY.md) improves hand inference (step 6).
+the round-robin in "Elo" do not beat it significantly.
+
+[Mako v1](MOVE_TRAINING.md) now leads the rated ladder at 2,833 Elo.
+It beat the top opponent-view search 424–176 and the lobby default
+450–150. Select `mako-v1` in the [lab lobby](#running) to play the
+position policy. The [history comparison](HISTORY.md) uses separate
+paired deals outside the ladder.

@@ -1,0 +1,2 @@
+{"a": "move:path=lab/selfplay/history-37.pt,weights=current", "b": "random", "pairs": 100, "seed": 539, "wins": 200, "losses": 0, "draws": 0, "score": 1.0, "pair_ci95": null, "seconds_per_call": [0.0005238303013335204, 7.624993861055881e-06]}
+{"a": "move:path=lab/selfplay/history-37.pt,weights=current", "b": "greedy", "pairs": 100, "seed": 539, "wins": 200, "losses": 0, "draws": 0, "score": 1.0, "pair_ci95": null, "seconds_per_call": [0.0005260914243844095, 8.077837413858809e-05]}

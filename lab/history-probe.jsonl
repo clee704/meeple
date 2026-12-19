@@ -1,0 +1,7 @@
+{"policy": "mako-v1", "seed": 540, "pairs": 2048, "mean_tv": 0.0, "median_tv": 0.0, "top_move_changes": 0}
+{"policy": "move:path=lab/selfplay/history-37-i100.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.0020784655898644644, "median_tv": 0.001874843943369342, "top_move_changes": 13}
+{"policy": "move:path=lab/selfplay/history-37-i400.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.0036242599124121783, "median_tv": 0.00311647361723999, "top_move_changes": 4}
+{"policy": "move:path=lab/selfplay/history-37-i800.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.010270947153961133, "median_tv": 0.00811593105897393, "top_move_changes": 33}
+{"policy": "move:path=lab/selfplay/history-37-i1600.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.013943283809701364, "median_tv": 0.008527612118328864, "top_move_changes": 35}
+{"policy": "move:path=lab/selfplay/history-37-i2400.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.011124793304653857, "median_tv": 0.0015806266400921788, "top_move_changes": 21}
+{"policy": "move:path=lab/selfplay/history-37.pt,weights=current", "seed": 540, "pairs": 2048, "mean_tv": 0.014898369896819308, "median_tv": 0.007008274726743174, "top_move_changes": 26}
