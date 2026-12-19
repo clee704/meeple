@@ -25,6 +25,17 @@ class PlannerTest(unittest.TestCase):
             for s in (a, b):
                 make_agent(s)
 
+    def test_follow_up_keeps_opponents_fixed_and_uses_new_seeds(self):
+        from lab.plan_study import EFFICIENCY, EFFICIENCY_THRESHOLD, GROUPS, THRESHOLD
+
+        self.assertEqual((THRESHOLD, EFFICIENCY_THRESHOLD), (680, 160))
+        used = {seed for seed, _ in GROUPS.values()}
+        (s1, half), (s2, full) = EFFICIENCY.values()
+        self.assertEqual(len({s1, s2} - used), 2)
+        for (a, b), (c, d) in zip(half, full, strict=True):
+            self.assertEqual(make_agent(a).budget * 2, make_agent(c).budget)
+            self.assertEqual(b, d)
+
     def test_variance_interval_pairs_the_two_estimates_per_game(self):
         from lab.plan_variance import summarize
 

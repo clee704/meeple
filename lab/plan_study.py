@@ -44,6 +44,13 @@ GROUPS = {
 }
 THRESHOLD = SINGLE_THRESHOLD * sum(len(matches) for _, matches in GROUPS.values())
 
+# Separate follow-up after the ranking comparison reached practical equivalence.
+EFFICIENCY = {
+    "half": (521, [(PAIRED.replace("840", "420"), b) for b in (MATCHED, LEARNED)]),
+    "repeat": (522, [(PAIRED, b) for b in (MATCHED, LEARNED)]),
+}
+EFFICIENCY_THRESHOLD = SINGLE_THRESHOLD * sum(len(matches) for _, matches in EFFICIENCY.values())
+
 
 def sanity(workers, out):
     seed = 520
@@ -59,12 +66,15 @@ def sanity(workers, out):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("group", choices=[*GROUPS, "sanity"])
+    p.add_argument("group", choices=[*GROUPS, *EFFICIENCY, "sanity"])
     p.add_argument("--workers", type=int, required=True)
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     if args.group == "sanity":
         sanity(args.workers, args.out)
+    elif args.group in EFFICIENCY:
+        seed, matches = EFFICIENCY[args.group]
+        compare(args.group, args.workers, args.out, None, seed, matches, EFFICIENCY_THRESHOLD)
     else:
         seed, matches = GROUPS[args.group]
         compare(args.group, args.workers, args.out, None, seed, matches, THRESHOLD)
