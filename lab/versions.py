@@ -1,8 +1,10 @@
-"""Short names for the Kahuna search versions, their canonical specs and commits.
+"""Short names for the Kahuna agents, their canonical specs and commits.
 
     python -m lab.versions NAME...   # spec, commit and how to run each
 
-`greedy` and `random` keep their names. An `rs:` spec is named
+`greedy` and `random` keep their names. `mako-v1` samples the released
+move policy with its current weights and takes no sampler suffix.
+An `rs:` spec is named
 `<leaf>-<iterations>-c<c>` plus its non-default options in a fixed order, e.g.
 `nn2-search-20k-c2` or `fit-2k-c1-mo`; flags (`mo`, `cheat`, `island` for
 `mast_island`) are bare tokens. Leaf `heur`, `fit` or the tag of a net file
@@ -24,6 +26,8 @@ import sys
 from pathlib import Path
 
 from lab.builds import HOST_BUILD, WHEEL, split_build
+
+MAKO_V1 = "move:path=lab/nn/mako-v1.pt,weights=current"
 
 # `RSAgent` defaults (lab/rs_agent.py), in the order options appear in names,
 # with their name tags.
@@ -164,6 +168,8 @@ def name(agent: str, start: str, exact: bool = False) -> str | None:
         return got if canonical == inner else None
     if agent in ("greedy", "random"):
         return agent
+    if agent == MAKO_V1:
+        return "mako-v1"
     kind, _, args = agent.partition(":")
     if kind != "rs":
         return None
@@ -217,6 +223,8 @@ def spec(version: str) -> str:
     """The canonical spec of a version name, every setting explicit."""
     if version in ("greedy", "random"):
         return version
+    if version == "mako-v1":
+        return MAKO_V1
     leaf, its, c, opts = _parse(version)
     parts = [f"iterations={its}", f"c={c!r}"]
     if leaf in NETS:
@@ -229,6 +237,8 @@ def spec(version: str) -> str:
 
 def commit(version: str) -> str:
     """The first commit that runs the canonical spec of `version`."""
+    if version == "mako-v1":
+        return "c07f16f"
     leaf, _, _, opts = _parse(version)
     need = [NETS[leaf][1] if leaf in NETS else LEAF_COMMITS[leaf]]
     need += [OPTION_COMMITS.get(k, COMMITS[0]) for k in opts]
@@ -252,6 +262,16 @@ def main():
             print(f"{version}\n  run:    python3 -m lab.tournament {version} greedy --games 100\n")
             continue
         s, c = spec(version), commit(version)
+        if s.startswith("move:"):
+            print(f"""{version}
+  spec:   {s}
+  commit: {c}
+  Build the kahuna_rs wheel from this checkout (lab/kahuna_rs/README.md).
+  run:
+    uv run --reinstall-package kahuna-rs --with lab/kahuna_rs/wheels/{WHEEL} \\
+        python -m lab.tournament '{s}' greedy --games 100
+""")
+            continue
         if _parse(version)[3].get("cheat"):
             runs = "later commits also run it, on either side of the sampler change"
         elif version.endswith("-exact"):

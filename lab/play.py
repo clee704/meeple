@@ -1,7 +1,10 @@
 """Play Kahuna in the browser against a lab agent.
 
-    uv run --no-project --python 3.14 --with fastapi --with uvicorn --with numpy \\
+    uv run --with "$WHEEL" \\
       python -m lab.play [--agent NAME_OR_SPEC ...] [--port 8000] [--host 127.0.0.1]
+
+Set WHEEL to the wheel built as in `lab/kahuna_rs/README.md`. The default
+lobby includes `mako-v1` when PyTorch and the wheel's move encoder are available.
 
 Serves meeple's web UI from `frontend/dist`. The lobby offers the given agents
 (`lab.versions` names or `lab.tournament` specs; repeat `--agent`, the first is
@@ -39,6 +42,7 @@ from meeple.web.matches import MatchStore
 # exact sampler (`lab.tournament.seat` rejects them otherwise).
 DEFAULT_AGENTS = [
     "nn4-search-20k-c2-mast0.25-nst4-exact",
+    "mako-v1",
     "nn4-search-20k-c2-exact",
     "nn3-search-20k-c2-exact",
     "nn2-search-20k-c2-exact",
@@ -51,6 +55,20 @@ DEFAULT_AGENTS = [
 
 # The lab agents read Kahuna state, so other games get no bot opponents.
 GAME_ID = "kahuna"
+
+
+def _can_play_move_policy() -> bool:
+    try:
+        import kahuna_rs
+        import torch
+    except ImportError:
+        return False
+    # lab._env supplies a torch stub for search-only installations.
+    return (
+        hasattr(torch, "nn")
+        and hasattr(kahuna_rs, "MOVE_SHAPE")
+        and hasattr(kahuna_rs, "move_input")
+    )
 
 
 @dataclass
@@ -120,7 +138,12 @@ def main() -> None:
     for agent in args.agent or DEFAULT_AGENTS:
         if builds.split_build(agent)[1]:  # `BuildAgent` has no `select_action`
             raise SystemExit(f"{agent}: an X@C seat plays only in lab.tournament")
-        name = tournament.seat(agent, started)[1] or agent  # fail on a bad name or spec
+        spec, name, _ = tournament.seat(agent, started)
+        if spec.startswith("move:") and not _can_play_move_policy():
+            if args.agent:
+                raise SystemExit(f"{agent} requires PyTorch and a kahuna_rs wheel with move_input")
+            continue
+        name = name or agent
         make_agent(agent)  # before serving
         if name in ratings:
             name = f"{name} (Elo {ratings[name][0]:.0f})"

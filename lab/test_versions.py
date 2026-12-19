@@ -14,6 +14,20 @@ NOW = "2026-12-12T10:00:00"
 
 
 class NameTest(unittest.TestCase):
+    def test_mako_names_only_the_released_policy(self):
+        raw = "move:path=lab/nn/mako-v1.pt,weights=current"
+        self.assertEqual(spec("mako-v1"), raw)
+        self.assertEqual(name(raw, NOW), "mako-v1")
+        self.assertEqual(name(raw, NOW, exact=True), "mako-v1")
+        for other in (
+            "move:path=lab/nn/mako-v1.pt",
+            "move:path=lab/nn/mako-v1.pt,weights=ema",
+            "move:path=/tmp/mako-v1.pt,weights=current",
+        ):
+            self.assertIsNone(name(other, NOW), other)
+        with self.assertRaises(ValueError):
+            spec("mako-v1-exact")
+
     def test_examples(self):
         nn = "rs:iterations=20000,c=2.0,leaf=nn,nn=lab/nn/"
         cases = {
@@ -164,6 +178,14 @@ class SpecTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def test_mako_runs_the_raw_spec_with_project_dependencies(self):
+        out = io.StringIO()
+        with mock.patch("sys.argv", ["versions", "mako-v1"]), contextlib.redirect_stdout(out):
+            main()
+        self.assertIn(commit("mako-v1"), out.getvalue())
+        self.assertIn(f"lab.tournament '{spec('mako-v1')}' greedy", out.getvalue())
+        self.assertNotIn("--no-project", out.getvalue())
+
     def test_baselines(self):
         out = io.StringIO()
         with (

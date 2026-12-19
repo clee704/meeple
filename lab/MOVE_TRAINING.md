@@ -58,7 +58,10 @@ warm-up, that is 212,548 decisions per second. Peak reserved GPU memory
 was 2,278 MiB. The [training log](move-learning.jsonl) gives the
 configuration, then totals, average loss and peak reserved memory per
 100 iterations. The checkpoint rows include SHA-256 digests of the
-original files. The weights stay in the local `lab/selfplay/` directory.
+original files. The full checkpoints stay in the local `lab/selfplay/`
+directory. [Mako v1](nn/mako-v1.pt) contains the final current weights
+and model dimensions with the EMA removed. The named agent selects
+`weights=current`. See [Running](NOTES.md#running) to play it.
 
 ### Fresh deals
 

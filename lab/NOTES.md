@@ -6,7 +6,7 @@ lab, it speeds up Kahuna state copies and bridge counting
 (`meeple/games/kahuna/engine.py`) and lets a match store offer a choice of
 AI opponents in the lobby (`meeple/web/`, `frontend/`). Lab code uses the
 standard library plus the Rust extension (`rs:` agents), numpy (leaf fits, Elo, net
-data), torch (net training) and the web app's dependencies (`lab.play`).
+data), torch (training and playing neural policies) and the web app's dependencies (`lab.play`).
 The Python ISMCTS (`lab/ismcts.py`) and the Python hidden-card sampler
 (`meeple/games/kahuna/determinize.py`) were removed in favor of the Rust
 port, so older tables that list `ismcts` describe that removed agent.
@@ -27,18 +27,21 @@ kahuna_rs wheel (`lab/kahuna_rs/README.md`): run them with
     python3 -m lab.tournament rs rs --games 10 --log lab/selfplay/x.jsonl
     python3 -m lab.tactics lab/selfplay/*.jsonl --positions 30 --out lab/selfplay/report.md
 
-Play the AI in the browser (meeple's web UI; the lobby offers a select of
-opponents, by default `nn4-search-20k-c2-mast0.25-nst4`,
-`nn4-search-20k-c2`, `nn3-search-20k-c2`,
-`nn2-search-20k-c2`, `nn1-20k-c2`, `fit-20k-c2`, `fit-2k-c1` and `greedy`,
-or the names or specs
-given by repeated `--agent`, first as default; the chosen one takes the
-other seat; the lobby and the match screen show its name and its Elo as of
-server start), and pit the LLM player against it:
+To play [Mako v1](MOVE_TRAINING.md) in the browser, build the
+[native wheel](kahuna_rs/README.md#build) and set `WHEEL` to its path.
+Build the frontend once with `(cd frontend && npm ci && npm run build)`.
+Start the lab app from the repo root and select **mako-v1** in the Kahuna
+lobby. To make it the only opponent, append `--agent mako-v1`.
 
-    uv run --no-project --python 3.14 --with fastapi --with uvicorn --with numpy \
-      --with lab/kahuna_rs/wheels/kahuna_rs-0.1.0-cp39-abi3-macosx_11_0_arm64.whl \
-      python -m lab.play --host 0.0.0.0
+    uv run --with "$WHEEL" python -m lab.play
+
+The [default list](play.py) still starts with the 20,000-iteration NN4
+search. Installations without PyTorch or a recent wheel omit Mako.
+Repeated `--agent` options set a custom list, first as default. The lobby
+and match screen show each named opponent's Elo at startup.
+
+To pit the LLM player against the search:
+
     python3 -m lab.tournament llm:model=sonnet,log=lab/selfplay/x-moves.jsonl greedy --games 4
 
 After rebuilding a wheel, add `--reinstall-package kahuna-rs` to `uv run`

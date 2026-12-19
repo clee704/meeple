@@ -1,18 +1,21 @@
 """Checks of the lobby opponent choice in `lab/play.py`.
 
-uv run --no-project --python 3.14 --with fastapi --with uvicorn --with httpx \\
-  python -m unittest lab.test_play
+uv run --with "$WHEEL" python -m unittest lab.test_play
 """
 
 import asyncio
+import json
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 try:
     from fastapi.testclient import TestClient
 
+    from lab._env import have_kahuna_rs
     from lab.play import DEFAULT_AGENTS, BotStore, _play_bots, main
     from lab.tournament import SAMPLER, seat
     from meeple.web.app import create_app
@@ -23,6 +26,65 @@ import meeple.games  # noqa: F401  registers Kahuna
 
 
 class DefaultAgentsTest(unittest.TestCase):
+    def _start(self, *args):
+        with (
+            mock.patch.object(sys, "argv", ["lab.play", *args]),
+            mock.patch("builtins.print"),
+            mock.patch("lab.play.create_app") as create,
+            mock.patch("lab.play.uvicorn.run"),
+        ):
+            main()
+        return create.call_args.args[0]
+
+    def test_missing_move_dependencies_hide_only_the_optional_opponent(self):
+        for torch, wheel in (
+            (types.SimpleNamespace(nn=object()), None),
+            (types.SimpleNamespace(), types.SimpleNamespace(move_input=object(), MOVE_SHAPE=())),
+            (types.SimpleNamespace(nn=object()), types.SimpleNamespace(MOVE_SHAPE=())),
+        ):
+            with (
+                self.subTest(wheel=wheel),
+                mock.patch.dict(sys.modules, {"torch": torch, "kahuna_rs": wheel}),
+                mock.patch("lab.play.DEFAULT_AGENTS", ["greedy", "mako-v1"]),
+            ):
+                self.assertEqual(list(self._start().specs.values()), ["greedy"])
+                with self.assertRaisesRegex(SystemExit, "PyTorch.*move_input"):
+                    self._start("--agent", "mako-v1")
+
+    @unittest.skipUnless(
+        have_kahuna_rs() and hasattr(sys.modules["torch"], "nn"), "needs wheel and torch"
+    )
+    def test_default_lobby_offers_rated_mako_and_plays_a_game(self):
+        from lab.move_agent import MoveAgent
+
+        row = {
+            "when": "2026-12-19T12:00:00",
+            "a": "move:path=lab/nn/mako-v1.pt,weights=current",
+            "b": "greedy",
+            "games": 2,
+            "wins": 2,
+            "draws": 0,
+        }
+        with tempfile.TemporaryDirectory() as d, mock.patch("lab.elo.RESULTS", Path(d)):
+            (Path(d) / "match.jsonl").write_text(json.dumps(row))
+            store = self._start()
+        client = TestClient(create_app(store, frontend_dist=None))
+        games = {g["game_id"]: g for g in client.get("/api/games").json()}
+        opponents = games["kahuna"]["opponents"]
+        self.assertEqual(opponents[0], "nn4-search-20k-c2-mast0.25-nst4-exact")
+        name = "mako-v1 (Elo 1280)"
+        self.assertIn(name, opponents)
+        match, _ = store.create("kahuna", seed=18, creator_seat=1, opponent=name)
+        seat, agent, rng = store.bots[match.match_id]
+        self.assertIsInstance(agent, MoveAgent)
+        rng.seed(7)
+        while not match.state.is_terminal():
+            state = match.state
+            player = state.current_player()
+            move = agent.select_action(state, rng) if player == seat else state.legal_actions()[0]
+            match.apply(player, move)
+        self.assertGreater(match.state.returns()[seat], 0)
+
     def test_names_fit_an_exact_wheel(self):
         exact = types.SimpleNamespace(EXACT_SAMPLER=True, SAMPLER=SAMPLER)
         with mock.patch.dict(sys.modules, {"kahuna_rs": exact}):
