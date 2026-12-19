@@ -6,16 +6,23 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 from pathlib import Path
 
+from lab.plan_study import PAIRED, TREE
 from lab.policy_matches import BASE, play_pair, summarize
 
 
-def matches(checkpoint):
+def matches(checkpoint, search):
     agent = f"move:path={checkpoint}"
     current = agent + ",weights=current"
-    for opponent in ("random", "greedy", BASE + ",iterations=64,policy=3,rollout=policy"):
+    opponents = (
+        (PAIRED, TREE)
+        if search
+        else ("random", "greedy", BASE + ",iterations=64,policy=3,rollout=policy")
+    )
+    for opponent in opponents:
         yield current, opponent
         yield agent, opponent
-    yield current, agent
+    if not search:
+        yield current, agent
 
 
 def main():
@@ -25,11 +32,14 @@ def main():
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--pairs", type=int, default=200)
     p.add_argument("--seed", type=int, default=530)
+    p.add_argument(
+        "--search", action="store_true", help="play the two higher-budget searches from plan_study"
+    )
     args = p.parse_args()
     if args.pairs < 2:
         p.error("need at least two pairs")
     with args.out.open("x") as out, ProcessPoolExecutor(args.workers) as pool:
-        for a, b in matches(args.checkpoint):
+        for a, b in matches(args.checkpoint, args.search):
             rows = list(
                 pool.map(play_pair, repeat(a), repeat(b), repeat(args.seed), range(args.pairs))
             )
