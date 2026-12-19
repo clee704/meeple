@@ -1,6 +1,5 @@
-//! Python bindings. Every entry point takes the full action history from
-//! `KahunaGame().new_initial_state()` (player actions and chance outcomes)
-//! and replays it with the engine's legality checks.
+//! Python bindings. Searches replay and validate the full action history.
+//! Batched self-play owns its games and validates each step in place.
 
 // Loops over islands and bridges index several parallel arrays at once.
 #![allow(clippy::needless_range_loop)]
@@ -18,6 +17,7 @@ mod race;
 mod research;
 mod rng;
 mod search;
+mod selfplay;
 mod turn;
 
 use pyo3::exceptions::PyValueError;
@@ -405,6 +405,7 @@ fn resample_hands(
 #[pymodule]
 fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     belief::register(m)?;
+    selfplay::register(m)?;
     m.add_class::<PySearcher>()?;
     m.add_class::<research::Planner>()?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;

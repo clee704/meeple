@@ -112,8 +112,8 @@ impl Observation {
 }
 
 pub struct Features {
-    common: [f32; 10],
-    islands: [[f32; 14]; NUM_ISLANDS],
+    pub(crate) common: [f32; 10],
+    pub(crate) islands: [[f32; 14]; NUM_ISLANDS],
     row: [i8; 3],
 }
 
