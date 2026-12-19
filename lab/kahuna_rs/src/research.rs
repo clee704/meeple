@@ -64,6 +64,18 @@ impl Planner {
                 return Err("need a player decision and positive budget and width".into());
             }
             let mut rng = Rng::new(seed);
+            if method == "turn" || method == "mean" {
+                let d = crate::turn::search(
+                    self,
+                    &s,
+                    &entries,
+                    budget,
+                    width,
+                    method == "turn",
+                    &mut rng,
+                )?;
+                return Ok((d.action, d.rows));
+            }
             if method == "gravel" {
                 let deals = draw(
                     &entries,

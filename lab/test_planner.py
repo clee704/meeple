@@ -11,7 +11,7 @@ class PlannerTest(unittest.TestCase):
     def test_sampled_action_and_all_values_ignore_private_cards(self):
         hands = ([1, 4, 5, x, 3, 7, 9, 10, 11] for x in (0, 8))
         left, right = hands
-        for method in ("gravel", "ataraxos"):
+        for method in ("gravel", "ataraxos", "turn", "mean"):
             planner = make_agent(f"plan:method={method},budget=4,width=2")
             result = planner.decide(left, 23)
             self.assertEqual(result, planner.decide(right, 23))
