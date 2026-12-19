@@ -44,9 +44,13 @@ The [pilot records](move-search-pilot.jsonl) include a single opening
 at 1,000 rollouts of depth 40. The two searches took 4.53 and 5.04
 seconds. Other work overlapped these CPU runs. They establish that
 the larger configuration runs, with no strength estimate at that cost.
-The three early position matches in the same file compare the expanded
-seed-37 policy after 100 iterations with random, greedy and the original
-100-iteration policy on 100 paired deals each (seed 544).
+The same file includes early checks of the expanded position policy
+against the original position policy at equal iteration counts. Both
+use training seed 37. At 100 iterations the expanded policy scored
+24% on 100 paired deals. At 400 iterations it scored 45.75% on 200
+paired deals (approximate 95% interval 40.95–50.55%) and won all 400
+games against each of random and greedy. The later check reuses the
+first 100 deals of seed 544. The main study uses separate seeds.
 
 ## What the belief model learns
 
