@@ -27,6 +27,15 @@ if HAVE_DEPS:
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class MoveTest(unittest.TestCase):
+    def test_custom_opponents_use_current_weights_and_preserve_rival_specs(self):
+        from lab.move_study import matches
+
+        rivals = ["move:path=position.pt,weights=current", "greedy"]
+        self.assertEqual(
+            list(matches("history.pt", False, rivals)),
+            [("move:path=history.pt,weights=current", rival) for rival in rivals],
+        )
+
     def test_history_distinguishes_move_order_but_ignores_batch_padding(self):
         torch.manual_seed(37)
         deal = [0, 1, 5, 2, 3, 7, 9, 10, 11]

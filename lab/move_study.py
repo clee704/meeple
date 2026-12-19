@@ -11,9 +11,13 @@ from lab.policy_matches import BASE, play_pair, summarize
 from lab.rollout_study import SINGLE_THRESHOLD, compare
 
 
-def matches(checkpoint, search):
+def matches(checkpoint, search, opponents=None):
     agent = f"move:path={checkpoint}"
     current = agent + ",weights=current"
+    if opponents:
+        for opponent in opponents:
+            yield current, opponent
+        return
     opponents = (
         (PAIRED, TREE)
         if search
@@ -41,6 +45,11 @@ def main():
     p.add_argument("--seed", type=int, help="deal seed (default 530, or 533 for the holdout)")
     modes = p.add_mutually_exclusive_group()
     modes.add_argument(
+        "--opponent",
+        action="append",
+        help="play only the current weights against this spec (repeatable)",
+    )
+    modes.add_argument(
         "--search", action="store_true", help="play the two higher-budget searches from plan_study"
     )
     modes.add_argument(
@@ -59,7 +68,7 @@ def main():
     if pairs < 2:
         p.error("need at least two pairs")
     with args.out.open("x") as out, ProcessPoolExecutor(args.workers) as pool:
-        for a, b in matches(args.checkpoint, args.search):
+        for a, b in matches(args.checkpoint, args.search, args.opponent):
             rows = list(pool.map(play_pair, repeat(a), repeat(b), repeat(seed), range(pairs)))
             result = dict(a=a, b=b, pairs=pairs, seed=seed, **summarize(rows))
             print(json.dumps(result), file=out, flush=True)
