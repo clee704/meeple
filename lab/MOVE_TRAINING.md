@@ -6,8 +6,43 @@ a legal move directly. It uses no tree, rollouts or opponent-hand
 samples. On [fresh deals](#fresh-deals) this policy scored **66–68%**
 against the two [older searches](PLANNING.md) at their larger budgets.
 The policy took 0.56 ms per call and the searches took 66–74 ms.
-Use the final current weights as a baseline for measuring the value
-of adding search to this network.
+The final current policy is playable as **mako-v1** in the [lab
+lobby](NOTES.md#running). It also serves as a baseline for measuring
+the value of adding search to this network.
+
+## Mako v1 against the 20,000-iteration agents
+
+Mako scored 70.67% against the highest-rated opponent and 75.00% against
+the lobby default. The two [rated matches](results/2026-12-19.jsonl)
+put Mako first on the ladder at **2,833 Elo** (approximate 95% margin
+±107, two opponents). The earlier leader's pre-match rating was 2,675.
+
+| Opponent | Wins by seat (of 300 each) | W / L / D | Score | Adjusted interval | Mako / opponent ms |
+|---|---:|---:|---:|---:|---:|
+| NN4, 25% opponent-view worlds | 234 / 190 | 424 / 176 / 0 | 70.67% | 66.04–74.90% | 0.6 / 137.8 |
+| NN4, lobby default | 242 / 208 | 450 / 150 / 0 | 75.00% | 70.54–78.98% | 0.5 / 97.7 |
+
+The [protocol](https://github.com/clee704/meeple/issues/37#issuecomment-7872348069)
+allocated 5% error across three comparisons. The first two each used 600
+independent deals, alternating seats, with a two-sided 98.33% Wilson
+interval. The raw tournament rows retain their ordinary 95% intervals.
+Timing includes forced actions and excludes loading. Other CPU work
+overlapped these matches. Each opponent used a fixed iteration count.
+
+The tournament used the raw spec on 53bc8fb before the catalog assigned
+a name. The ladder resolves that spec on load. The [inference file](nn/mako-v1.pt)
+in c07f16f matches all 620,571 current parameters exactly. Run
+`python -m lab.versions mako-v1` for the spec. To reproduce the games
+with the native wheel, run from the repository root. Each tournament
+appends a row to the ladder, so use a separate checkout for repeats.
+
+```sh
+export OMP_NUM_THREADS=1
+uv run --with "$WHEEL" python -m lab.tournament mako-v1 \
+    nn4-search-20k-c2-mo-ov0.25-mast0.25-nst4-exact --games 600 --workers 8 --seed 534
+uv run --with "$WHEEL" python -m lab.tournament mako-v1 \
+    nn4-search-20k-c2-mast0.25-nst4-exact --games 600 --workers 8 --seed 535
+```
 
 ## Playing strength
 
