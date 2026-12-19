@@ -3,8 +3,11 @@
 One RTX 5070 trained a shared move policy from scratch in **77.9 minutes**.
 The two seats learned by self-play. At evaluation the policy samples
 a legal move directly. It uses no tree, rollouts or opponent-hand
-samples. The policy first passed both the [960-iteration tree and
-840-evaluation paired search](PLANNING.md) at the 1,600-iteration checkpoint.
+samples. On [fresh deals](#fresh-deals) this policy scored **66–68%**
+against the two [older searches](PLANNING.md) at their larger budgets.
+The policy took 0.56 ms per call and the searches took 66–74 ms.
+Use the final current weights as a baseline for measuring the value
+of adding search to this network.
 
 ## Playing strength
 
@@ -31,7 +34,9 @@ cumulative minutes of training, including the first iteration.
 | 2,400 | 100% | 100% | 99.75% | 63.88% | 57.25% |
 | 3,200 | 100% | 100% | 100% | 77.38% | 74.00% |
 
-The current weights won all games against random. The EMA starts from
+The current weights won all games against random and first passed both
+the 960-iteration tree and 840-evaluation paired search at the
+1,600-iteration checkpoint. The EMA starts from
 the random initialization. Its coefficient on that initial parameter
 vector is 0.999 raised to the iteration count, still 45% at 800 and
 about 4% at 3,200. By then the direct score gap had narrowed considerably.
@@ -52,26 +57,39 @@ Collection took 2,341.2 seconds. Updating the network 643,636 times on
 warm-up, that is 212,548 decisions per second. Peak reserved GPU memory
 was 2,278 MiB. The [training log](move-learning.jsonl) gives the
 configuration, then totals, average loss and peak reserved memory per
-100 iterations. The checkpoint
-rows include SHA-256 digests of the original files.
+100 iterations. The checkpoint rows include SHA-256 digests of the
+original files. The weights stay in the local `lab/selfplay/` directory.
 
 ### Fresh deals
 
 We [fixed the final test](https://github.com/clee704/meeple/issues/37#issuecomment-7865283792)
-before evaluating the 1,600, 2,400 and 3,200 checkpoints. Use the current
-weights at iteration 3,200 against the two stronger searches, those same
-searches with five times the work, and the EMA. Use seed 533 and the
+before evaluating the 1,600, 2,400 and 3,200 checkpoints. Every row
+shows the current policy at iteration 3,200. Timing is milliseconds
+per call, including forced actions and excluding model loading.
+
+| Opponent | Pairs | Score | Simultaneous interval | Policy ms | Opponent ms |
+|---|---:|---:|---:|---:|---:|
+| Paired, 840 evaluations | 200 | 77.63% | 69.53–84.71% | 0.53 | 13.29 |
+| Tree, 960 iterations | 200 | 78.00% | 70.50–84.79% | 0.53 | 14.84 |
+| Paired, 4,200 evaluations | 200 | 67.88% | 58.72–76.15% | 0.56 | 66.32 |
+| Tree, 4,800 iterations | 200 | 66.38% | 57.65–74.45% | 0.56 | 74.46 |
+| EMA at 3,200 | 700 | 55.64% | 50.70–60.61% | 0.47 | 0.47 |
+
+The [3,000 games](move-holdout.jsonl) used seed 533 and the
 [paired sequential test](ROLLOUTS.md#design-and-reproduction) with a
 per-tail threshold of 200 for 95% simultaneous coverage across five
-matches. Check after 200 pairs and every 100 additional pairs. Stop
-a match when the interval excludes 50% or lies wholly inside 47–53%.
-Scores at stopping can overstate the effect.
+matches. We checked after 200 pairs and every 100 additional pairs,
+stopping a match when the interval excluded 50% or lay wholly inside
+47–53%. Each row in the data is cumulative. Scores at stopping can
+overstate the effect. The lower bound against the EMA cleared 50% by
+less than one point.
 
 These tests measure the strength of individual checkpoints against agents
 using the older v3 policy and NN4 leaf. They cannot isolate the effect
 of adding search to the new policy or estimate variation across training
 seeds. They also leave Ataraxos's separate belief training and its use
-in search untested.
+in search untested. The [Gravel validation](GRAVEL.md) measures
+exploitability in a different game.
 
 ## Throughput pilot
 

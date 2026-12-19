@@ -687,10 +687,12 @@ repeat. At 420 evaluations it tied both within three percentage points
 at about 47% of their decision time. The uncertainty-based ranking
 variant tied the v3 tree at the larger budget.
 
-The [move training pilot](MOVE_TRAINING.md) starts the next experiment
-with a shared policy and outcome transformer trained from self-play.
-One RTX 5070 sustained 214,292 decisions per second across 1,536 games.
-This measures the cost of move learning before fitting a belief network.
+The [move training experiment](MOVE_TRAINING.md) trained a shared policy
+and outcome transformer in 77.9 minutes on one RTX 5070. Sampling its
+current weights without search scored 67.88% against paired search at
+4,200 evaluations and 66.38% against the v3 tree at 4,800 iterations.
+Both results use fresh deals and one training seed. This policy is the
+next baseline for search with the new weights.
 
 The [Gravel validation on Kuhn](GRAVEL.md) shares the mirror update and
 regularized backup with Kahuna. It checks exact and learned continuation
