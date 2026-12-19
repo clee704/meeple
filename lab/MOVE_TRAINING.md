@@ -22,10 +22,18 @@ put Mako first on the ladder at **2,833 Elo** (approximate 95% margin
 | NN4, 25% opponent-view worlds | 234 / 190 | 424 / 176 / 0 | 70.67% | 66.04–74.90% | 0.6 / 137.8 |
 | NN4, lobby default | 242 / 208 | 450 / 150 / 0 | 75.00% | 70.54–78.98% | 0.5 / 97.7 |
 
+The [experimental v3 tree](mako-tree.jsonl) at 20,000 iterations came
+closer. Mako scored **59.88%** (239 wins, 160 losses, one draw) in 200
+paired deals, taking 0.59 ms per action to the tree's 310 ms. The
+adjusted interval was 50.58–68.48%. The result cleared the stopping
+threshold narrowly. This sequential test stays outside the rated ladder.
+
 The [protocol](https://github.com/clee704/meeple/issues/37#issuecomment-7872348069)
 allocated 5% error across three comparisons. The first two each used 600
 independent deals, alternating seats, with a two-sided 98.33% Wilson
 interval. The raw tournament rows retain their ordinary 95% intervals.
+For the third we used the [same stopping rule as the earlier matches](#fresh-deals)
+with a threshold of 120 per tail.
 Timing includes forced actions and excludes loading. Other CPU work
 overlapped these matches. Each opponent used a fixed iteration count.
 
@@ -42,6 +50,15 @@ uv run --with "$WHEEL" python -m lab.tournament mako-v1 \
     nn4-search-20k-c2-mo-ov0.25-mast0.25-nst4-exact --games 600 --workers 8 --seed 534
 uv run --with "$WHEEL" python -m lab.tournament mako-v1 \
     nn4-search-20k-c2-mast0.25-nst4-exact --games 600 --workers 8 --seed 535
+mkdir -p lab/selfplay
+uv run --with "$WHEEL" python -c '
+from pathlib import Path
+from lab.plan_study import TREE
+from lab.rollout_study import compare
+from lab.versions import spec
+tree = TREE.replace("iterations=960", "iterations=20000")
+compare("position20k", 8, Path("lab/selfplay/position-tree.jsonl"),
+        None, 536, [(spec("mako-v1"), tree)], 120)'
 ```
 
 ## Playing strength
