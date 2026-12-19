@@ -5,11 +5,16 @@
 // Loops over islands and bridges index several parallel arrays at once.
 #![allow(clippy::needless_range_loop)]
 
+mod ataraxos;
+mod belief;
 mod determinize;
 mod engine;
 mod eval;
+mod gravel;
 mod nn;
 mod policy;
+mod posterior;
+mod research;
 mod rng;
 mod search;
 
@@ -397,7 +402,9 @@ fn resample_hands(
 
 #[pymodule]
 fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    belief::register(m)?;
     m.add_class::<PySearcher>()?;
+    m.add_class::<research::Planner>()?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(resample, m)?)?;
     m.add_function(wrap_pyfunction!(resample_hands, m)?)?;

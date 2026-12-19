@@ -5,6 +5,7 @@
 Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
 greedy, plus rules from lab/rules.py), `rs[:key=value,...]` with keys from
 RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
+`plan:method=NAME,budget=N,...` (lab/planner.py),
 or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
@@ -91,7 +92,7 @@ def exact_sampler(spec: str) -> bool:
     if base:
         base = resolve(base)
         return exact_sampler(f"{base}@{build}" if build else base)
-    if kind != "rs":
+    if kind not in ("rs", "plan"):
         return True
     if build:
         sampler, flag = builds.sampler(build)
@@ -160,7 +161,7 @@ def make_agent(spec: str) -> Agent | builds.BuildAgent:
         return RuleAgent(names.split(","), make_agent(base) if base else None)
     if name == "llm":
         return LLMAgent(**dict(item.split("=") for item in filter(None, args.split(","))))
-    if name == "rs":
+    if name in ("rs", "plan"):
         # Imported here because it needs the kahuna_rs wheel.
         from lab.rs_agent import RSAgent
 
@@ -168,6 +169,10 @@ def make_agent(spec: str) -> Agent | builds.BuildAgent:
         for item in filter(None, args.split(",")):
             k, v = item.split("=")
             kwargs[k] = _coerce(v)
+        if name == "plan":
+            from lab.planner import Planner
+
+            return Planner(**kwargs)
         return RSAgent(**kwargs)
     raise ValueError(f"unknown agent spec {spec!r}")
 
