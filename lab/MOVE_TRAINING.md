@@ -1,10 +1,10 @@
 # Kahuna move training on one GPU
 
-We train a shared policy by self-play and then sample a move directly
-from it. After 800 training iterations the policy scored 46.75% against
-the [960-iteration tree](PLANNING.md) and 42.25% against paired search.
-These are preliminary measurements on one training seed. Neither the
-training nor the policy's own moves use search.
+One RTX 5070 trained a shared move policy from scratch in **77.9 minutes**.
+The two seats learned by self-play. At evaluation the policy samples
+a legal move directly. It uses no tree, rollouts or opponent-hand
+samples. The policy first passed both the [960-iteration tree and
+840-evaluation paired search](PLANNING.md) at the 1,600-iteration checkpoint.
 
 ## Playing strength
 
@@ -18,16 +18,23 @@ cumulative minutes of training, including the first iteration.
 | 100 | 2.44 | 94% | 15.38% | 0.75% | 0.75% | 100% |
 | 400 | 9.67 | 100% | 90.50% | 14.25% | 14.75% | 100% |
 | 800 | 19.41 | 100% | 97.75% | 46.75% | 42.25% | 99.75% |
+| 1,600 | 38.81 | 100% | 99.50% | 64.13% | 64.50% | 87.75% |
+| 2,400 | 58.22 | 100% | 99.88% | 75.75% | 68.13% | 58.63% |
+| 3,200 | 77.85 | 100% | 100% | 85.00% | 79.50% | 56.00% |
 
 | Iteration | EMA vs random | vs greedy | vs tree 64 | vs tree 960 | vs paired 840 |
 |---:|---:|---:|---:|---:|---:|
 | 100 | 54.50% | 0.50% | 0% | 0% | 0% |
 | 400 | 86.50% | 6.50% | 0% | 0% | 0% |
 | 800 | 99.00% | 40.50% | 5.00% | 0% | 0% |
+| 1,600 | 100% | 100% | 89.75% | 22.38% | 25.00% |
+| 2,400 | 100% | 100% | 99.75% | 63.88% | 57.25% |
+| 3,200 | 100% | 100% | 100% | 77.38% | 74.00% |
 
 The current weights won all games against random. The EMA starts from
 the random initialization. Its coefficient on that initial parameter
-vector is 0.999 raised to the iteration count, still 45% at 800.
+vector is 0.999 raised to the iteration count, still 45% at 800 and
+about 4% at 3,200. By then the direct score gap had narrowed considerably.
 
 The [learning curve protocol](https://github.com/clee704/meeple/issues/37#issuecomment-7864967370)
 uses one training seed (37) and the same deals at every checkpoint.
@@ -36,9 +43,16 @@ between weights. We [added the stronger controls](https://github.com/clee704/mee
 on seed 532 after the current weights passed the small tree at 400.
 The [match records](move-matches.jsonl) include approximate 95% intervals
 from the standard error across pairs, unadjusted for multiple comparisons.
-A null interval means all pairs had the same score. The
-[training log](move-learning.jsonl) gives the configuration, then totals,
-average loss and peak reserved memory per 100 iterations. The checkpoint
+A null interval means all pairs had the same score. There were 26,400
+games across the 66 fixed-size matches.
+
+The run completed 9,280,452 games and 992,870,400 player decisions.
+Collection took 2,341.2 seconds. Updating the network 643,636 times on
+248,217,688 selected positions took another 2,330.1 seconds. Including
+warm-up, that is 212,548 decisions per second. Peak reserved GPU memory
+was 2,278 MiB. The [training log](move-learning.jsonl) gives the
+configuration, then totals, average loss and peak reserved memory per
+100 iterations. The checkpoint
 rows include SHA-256 digests of the original files.
 
 ### Fresh deals
