@@ -7,6 +7,7 @@ greedy, plus rules from lab/rules.py), `rs[:key=value,...]` with keys from
 RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
 `plan:method=NAME,budget=N,...` (lab/planner.py),
 `move:path=PATH[,weights=ema|current]` (lab/move_agent.py),
+`move-search:path=PATH[,budget=N,depth=N,belief=PATH]` (lab/move_search.py),
 or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
@@ -93,7 +94,7 @@ def exact_sampler(spec: str) -> bool:
     if base:
         base = resolve(base)
         return exact_sampler(f"{base}@{build}" if build else base)
-    if kind not in ("rs", "plan"):
+    if kind not in ("rs", "plan", "move-search"):
         return True
     if build:
         sampler, flag = builds.sampler(build)
@@ -166,7 +167,7 @@ def make_agent(spec: str) -> Agent | builds.BuildAgent:
         from lab.move_agent import MoveAgent
 
         return MoveAgent(**dict(item.split("=", 1) for item in args.split(",")))
-    if name in ("rs", "plan"):
+    if name in ("rs", "plan", "move-search"):
         # Imported here because it needs the kahuna_rs wheel.
         from lab.rs_agent import RSAgent
 
@@ -174,6 +175,10 @@ def make_agent(spec: str) -> Agent | builds.BuildAgent:
         for item in filter(None, args.split(",")):
             k, v = item.split("=")
             kwargs[k] = _coerce(v)
+        if name == "move-search":
+            from lab.move_search import MoveSearch
+
+            return MoveSearch(**kwargs)
         if name == "plan":
             from lab.planner import Planner
 
