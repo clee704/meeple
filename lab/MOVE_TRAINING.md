@@ -202,10 +202,35 @@ tiebreak and deals a new game in that slot.
   uniform legal moves, and the outcome cross-entropy. Use the schedules
   and gradient clip from Table S7. Update the evaluation weights with
   decay 0.999 after each iteration.
-* This adaptation uses a smaller architecture, a single GPU and a Kahuna
-  observation summary. The seat-specific setup policy from Stratego
-  has no analogue here. The throughput pilot saved only the average.
-  The longer run saves both sets of weights for evaluation.
+* The throughput pilot saved only the average. The longer run saves
+  both sets of weights for evaluation. Mako v1 uses the current weights.
+
+### How closely does Mako follow Ataraxos?
+
+Mako adapts the **move learner**. The [paper](https://www.nature.com/articles/s41586-026-11036-y)
+also trains a separate model of hidden information and uses it to
+search at play time. The [Stratego supplement, §§S2.2–S3.7](https://static-content.springer.com/esm/art%3A10.1038%2Fs41586-026-11036-y/MediaObjects/41586_2026_11036_MOESM1_ESM.pdf#page=10)
+gives the details for that game.
+
+| Component | Ataraxos in Stratego | Mako v1 in Kahuna |
+|---|---|---|
+| Setup | Learned placements | Random deal under the rules |
+| Observation | Board features and the last 32 moves | [Position summary](HISTORY.md#input-audit). The second model adds the entire observed game. |
+| Move transformer | 8 layers, width 384, 8 heads, 14.7M parameters | 3 layers, width 128, 4 heads, 620,571 parameters |
+| Move training | 16 GPUs, regularization toward uniform piece choice then uniform move for that piece | 1 GPU, regularization toward uniform legal actions |
+| Evaluation | Moving average of the weights | Final current weights |
+| Belief | Separate generative model trained on final self-play | None in the playable agent |
+| Choosing a move | Sample hidden configurations, evaluate moves by rollout and value, update the root policy once | Sample the legal policy directly. The outcome head trains alongside it and has no role in choosing the move. |
+
+The [earlier search experiment](PLANNING.md#design-and-reproduction)
+implements the regularized root update with a v3 rollout policy, NN4
+leaf evaluator and a scorer that reweights candidate hands. Mako does
+not call it. A full Kahuna adaptation still needs a model trained on
+final-policy games to sample consistent hidden cards from the mover's
+observations. Then use the move network for both players' rollouts and
+its value head for the leaves. Compare that search against the same
+frozen policy alone, reporting strength and time per decision. The
+paper's 1,000 rollouts of depth 40 are Stratego settings.
 
 ## Reproduction
 

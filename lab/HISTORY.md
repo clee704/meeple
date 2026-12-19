@@ -1,4 +1,4 @@
-# Does remembering the order of moves help in Kahuna?
+# What does full visible history add in Kahuna?
 
 We trained a second transformer with the same board features as
 [Mako v1](MOVE_TRAINING.md) and access to the full sequence of events
@@ -12,6 +12,8 @@ training time it scored 46.29%. Both comparisons concern one training
 seed. More deals reduce uncertainty about these frozen policies, but
 independent training runs would be needed to establish a general
 advantage for either architecture.
+The [input audit](#input-audit) also found that the history model
+recovers facts Mako omits. The match cannot isolate the effect of order.
 
 ## Matches against Mako v1
 
@@ -102,6 +104,63 @@ GPU memory. Times include warm-up, collection and learning. The
 [training records](history-learning.jsonl) give totals, average loss
 and peak memory per 100 iterations and digests of the six checkpoints.
 The full logs and checkpoints are local under `lab/selfplay/`.
+
+### Input audit
+
+Both networks get the same turn token and twelve island tokens. The
+seat in the training row selects the return target. The network reads
+the tokens from the mover's perspective and masks illegal moves at the
+output. Both representations retain the three public slots separately
+so the policy can tell which card each take action selects.
+
+Mako's [position features](kahuna_rs/src/policy.rs) summarize some of
+the past. They differ from the [documented fixed tensor](../meeple/games/kahuna/RULES.md#information-state-tensor-for-deep-cfr)
+in three ways that lose information in addition to event order.
+
+| Visible distinction | What Mako v1 retains |
+|---|---|
+| Who took which cards face up since the shuffle | Only the opponent's counts. You can hold GOLA after taking it publicly or drawing it blind. Only the public take tells your opponent you acquired it. |
+| Public plays and your own face-down discards | One combined count per island. Playing ALOA on ALOA–BARI and discarding BARI face down looks the same as swapping the payments. |
+| Both point totals | The lead. Scores of 1–0 and 2–1 look alike. The lead suffices for scoring from here. |
+
+The number of opposing face-down discards is recoverable. Subtract
+both hand sizes, the draw pile size, the face-up row size and the
+combined spent count from 24. The full history also reveals the mover's
+seat through the initial deal order. All of this is observable.
+
+The [audit](check_move_inputs.py) rebuilt all 530 values of each position
+row, including the seat and legal mask, from the Python engine. It
+decoded the extra events back into the mover's exact
+`information_state_key`, including hidden draw and discard placeholders.
+For each decision it also sampled an alternative legal history, checked
+the key again and compared both inputs byte for byte.
+
+| Games | Decisions | Decisions with a different hidden history | Mismatches |
+|---|---:|---:|---:|
+| 256 random games | 32,011 | 30,133 | 0 |
+| 64 games between the final policies | 6,662 | 6,604 | 0 |
+
+Both trained policies gave identical probabilities on all 6,604 pairs
+in the second run. The longest prefix across both runs had 207 events.
+The 292 age embeddings also cover a conservative upper bound of 278
+events. Three decks give at most 72 chance outcomes, 66 draws after
+the six starting cards, 72 actions spending cards and 68 skips
+(one before each draw and two final turns).
+
+Keep the v1 encoding for its frozen weights. A follow-up position
+baseline should separate public and private discards, keep both players'
+take counts and scores, and retain slot identity. To test event order
+alone, give both models the same event content and capacity and
+withhold only the order from one.
+
+With the [wheel and history checkpoint](#reproduction), run
+
+```sh
+export OMP_NUM_THREADS=1
+uv run --with "$WHEEL" python -m lab.check_move_inputs --games 256 --seed 542
+uv run --with "$WHEEL" python -m lab.check_move_inputs --games 64 --seed 543 \
+    --policies mako-v1 move:path=lab/selfplay/history-37.pt,weights=current
+```
 
 ### A check on draw order
 
