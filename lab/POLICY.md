@@ -7,7 +7,9 @@ modeling only the opponent beat the default at 512 iterations and lost
 at 60 ms. **Using the policy for both players in rollouts** beat the
 default at both budgets. The [root-only comparison](ROLLOUTS.md#root-only-search)
 also favors keeping UCB for the AI's later tree decisions at 60 ms and
-20,000 iterations. The default stays unchanged. To try the
+20,000 iterations. [Two rounds of training](ROLLOUTS.md#does-learning-from-the-tree-close-the-gap)
+closed about a third of the root-only deficit at 4,096 iterations.
+The default stays unchanged. To try the original
 two-sided version, add `policy=1,rollout=policy` to an `rs:` spec without
 `mo`, `ov` or `cheat`. Use `policy=1` alone for the opponent-only version.
 
@@ -142,10 +144,9 @@ top-choice agreement (splitting ties) and mean log loss in nats.
 Agreement with each student's own teacher improved by 2.15 points for v2
 and 1.18 for v3 (approximate paired 95% intervals 1.61–2.70 and
 0.79–1.58 points). The second update reduced loss against the v2 tree
-but increased it slightly against the v1 tree. In the first
-[4,096-iteration matches](distill-cross2.jsonl), the v2 tree scored
-53.64% against the v1 tree in 3,200 games. Root-only v2 scored 42.0%
-against the v1 tree in 800 games.
+but increased it slightly against the v1 tree. In the
+[strength matches](ROLLOUTS.md#does-learning-from-the-tree-close-the-gap),
+the v2 tree beat the v1 tree and tied the v3 tree at 4,096 iterations.
 
 ### Reproducing the updates
 

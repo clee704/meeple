@@ -321,3 +321,88 @@ gives fresh deals. The same stopping rule uses a threshold of 40 per
 direction for this single comparison.
 
     python -m lab.rollout_study root20k --workers 12 --out root-20k.jsonl
+
+## Does learning from the tree close the gap?
+
+**Two [training rounds](POLICY.md#learning-from-the-two-sided-tree) closed
+about a third of the gap at 4,096 iterations.** With v1 the root-only
+player scored 41.41% against the full tree. With v3 it scored 44.16%.
+The deficit to 50% fell from 8.59 to 5.84 percentage points. Keep the
+tree for strength. Use `policy=3,rollout=policy` to try the latest one.
+
+We replayed the same 5,400 deals with both seat assignments for each
+generation, 21,600 games in total. The [paired change](distill-gap.jsonl)
+was **+2.75 points** (simultaneous 95% interval +0.17 to +5.35). The
+interval barely excludes zero. The direction is clearer than the size
+of the gain. Only the v1-to-v3 change was tested. The smaller v2 sample
+answers whether the tree still wins at that generation.
+
+### Main matches
+
+Each tree used UCB for the AI's later decisions. Root-only used the
+highest mean at the root and sampled both sides thereafter. The policy
+was shared between simulated seats within each agent. All agents used
+4,096 iterations, half the teacher budget, with the same NN4 leaf.
+
+| A | B | Games | A score | Simultaneous 95% interval | Result |
+|---|---|---:|---:|---:|---|
+| Root v1 | Tree v1 | 10,800 | 41.41% | 39.56–43.32% | Tree v1 |
+| [Root v2](distill-same2.jsonl) | Tree v2 | 600 | 39.83% | 32.14–48.16% | Tree v2 |
+| Root v3 | Tree v3 | 10,800 | 44.16% | 42.33–46.04% | Tree v3 |
+| [Root v2](distill-cross2.jsonl) | Tree v1 | 800 | 42.00% | 35.37–48.90% | Tree v1 |
+| [Root v3](distill-cross3.jsonl) | Tree v2 | 600 | 41.33% | 34.10–49.03% | Tree v2 |
+| Tree v2 | Tree v1 | 3,200 | 53.64% | 50.20–57.02% | Tree v2 |
+| Tree v3 | Tree v1 | 3,800 | 53.09% | 50.0008–56.15% | Tree v3 |
+| Tree v3 | Tree v2 | 4,600 | 49.93% | 47.08–52.79% | Practical tie |
+
+The first update improved tree strength. The second improved prediction
+of its teacher while the two trees finished within the 47–53% tie range.
+Both updated root-only players also lost to the preceding generation's
+tree. At v3 the Mac averaged 56.6 ms per action for root-only and 58.9 ms
+for the tree with eight workers, including forced moves.
+
+The [plan](https://github.com/clee704/meeple/issues/37#issuecomment-7851877681)
+uses seed 484 and a threshold of 360 per direction across the eight
+matches and the change. For each deal subtract the v1 root-only pair
+score from the v3 score. Map the difference `d` to `(1 + d) / 2` for
+the confidence sequence above, then convert the bounds back. The nine
+`change_counts` bins run from −1 to +1 in quarter steps. Starting at
+2,400 paired deals for both generations, extend by 100 until both
+matches resolve and the change interval excludes zero or lies within
+±4 points. The other six matches start at 200 pairs.
+
+### Direct checks
+
+In two [separate tests](https://github.com/clee704/meeple/issues/37#issuecomment-7855975035)
+on fresh deals, root-only improved against its earlier self and lost
+to the v3 tree at the play budget. With 12 Linux workers at 20,000
+iterations, root-only took 229 ms per action against the tree's 253 ms.
+
+| A | B | Iterations | Games | A score | Simultaneous 95% interval |
+|---|---|---:|---:|---:|---:|
+| [Root v3](distill-roots.jsonl) | Root v1 | 4,096 | 2,800 | 53.29% | 50.05–56.48% |
+| [Root v3](distill-play.jsonl) | Tree v3 | 20,000 | 600 | 42.50% | 35.54–49.77% |
+
+These two checks use their own threshold of 80 per direction. As baseline
+checks, each of the four v2 and v3 agents also won all 120 games against
+greedy and all 120 against random at 512 iterations (seed 486, pairs 0–59).
+
+### Reproduction
+
+Use the wheels and platforms from the previous root-only study with the
+v2 and v3 weights in this checkout. Run the first two commands on the
+Mac and the others on Linux. Use fresh output paths.
+
+    python -m lab.distill_study gap --workers 8 --out distill-gap.jsonl
+    python -m lab.distill_study same2 --workers 8 --out distill-same2.jsonl
+    python -m lab.distill_study cross2 --workers 12 --out distill-cross2.jsonl
+    python -m lab.distill_study cross3 --workers 12 --out distill-cross3.jsonl
+
+```sh
+python -c '
+from pathlib import Path
+from lab.rollout_study import compare
+for name, n, other in [("play", 20000, "tree3"), ("roots", 4096, "root1")]:
+    compare(name, 12, Path(f"distill-{name}.jsonl"), f"iterations={n}", 487, [("root3", other)], 80)
+'
+```
