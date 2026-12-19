@@ -11,13 +11,33 @@ class PlannerTest(unittest.TestCase):
     def test_sampled_action_and_all_values_ignore_private_cards(self):
         hands = ([1, 4, 5, x, 3, 7, 9, 10, 11] for x in (0, 8))
         left, right = hands
-        for method in ("gravel", "ataraxos", "turn", "mean", "race", "paired", "halve"):
+        for method in ("gravel", "ataraxos", "turn", "mean", "race", "paired", "halve", "shallow"):
             planner = make_agent(f"plan:method={method},budget=4,width=2")
             result = planner.decide(left, 23)
             self.assertEqual(result, planner.decide(right, 23))
             action, rows = result
             self.assertIn(action, [a for a, _, prob in rows if prob > 0])
             self.assertAlmostEqual(sum(prob for _, _, prob in rows), 1.0)
+
+    def test_one_ply_sequence_average_matches_the_closed_form(self):
+        import math
+
+        import kahuna_rs
+
+        from lab.rs_agent import load_policy
+
+        h = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+        p = make_agent("plan:method=shallow,budget=32,width=3,eta=4,alpha=0.25")
+        _, rows = p.decide(h, 11)
+        prior = dict(kahuna_rs.policy_probs(h, *load_policy(3)))
+        expected = dict.fromkeys(prior, 0.0)
+        for k in range(1, 4):
+            power = 0.5**k
+            mass = {a: prior[a] ** power * math.exp((1 - power) * q / 0.25) for a, q, _ in rows}
+            for a in prior:
+                expected[a] += mass[a] / sum(mass.values()) / 3
+        for a, _, prob in rows:
+            self.assertAlmostEqual(prob, expected[a], places=10)
 
     def test_real_game_with_new_agents_in_both_seats(self):
         a = "plan:method=gravel,budget=1,width=1,plies=0"

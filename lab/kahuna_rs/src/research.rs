@@ -80,6 +80,18 @@ impl Planner {
                 )?;
                 return Ok((d.action, d.rows));
             }
+            if method == "shallow" {
+                let count = budget.div_ceil(s.legal_actions().len);
+                let deals = draw(
+                    &entries,
+                    s.to_move,
+                    count,
+                    Model::History(&self.policy),
+                    &mut rng,
+                )?;
+                let d = crate::gravel::shallow(self, &deals, width, &mut rng)?;
+                return Ok((d.action, d.rows));
+            }
             if method == "gravel" {
                 let deals = draw(
                     &entries,

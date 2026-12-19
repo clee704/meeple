@@ -138,6 +138,36 @@ fn action_values(
     Ok(values)
 }
 
+// At a one-action cutoff the continuation values are fixed across
+// iterations. Estimate them once and solve the local regularized game.
+pub fn shallow(
+    p: &Planner,
+    worlds: &[Deal],
+    steps: usize,
+    rng: &mut Rng,
+) -> Result<Decision, String> {
+    let s = &worlds[0].state;
+    let legal = s.legal_actions();
+    let actions = legal.as_slice();
+    let mut current = prior(p, s);
+    let mut average = vec![0.0; actions.len()];
+    let q = average_payoffs(p, worlds, rng);
+    for _ in 0..steps {
+        current = update(&current, &q, p.eta, p.alpha)?;
+        for (sum, &prob) in average.iter_mut().zip(&current) {
+            *sum += prob / steps as f64;
+        }
+    }
+    let action = actions[sample(&average, rng)];
+    let rows = actions
+        .iter()
+        .zip(q)
+        .zip(average)
+        .map(|((&a, v), prob)| (a, v, prob))
+        .collect();
+    Ok(Decision { action, rows })
+}
+
 pub fn search(
     p: &Planner,
     worlds: &[Deal],

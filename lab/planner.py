@@ -21,7 +21,9 @@ class Planner(Agent):
             plies,
             eta,
             alpha,
-            load_nn(MODELS / "belief-v1.bin") if belief and method != "gravel" else None,
+            load_nn(MODELS / "belief-v1.bin")
+            if belief and method not in ("gravel", "shallow")
+            else None,
         )
 
     def decide(self, actions, seed):
