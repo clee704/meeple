@@ -687,6 +687,11 @@ repeat. At 420 evaluations it tied both within three percentage points
 at about 47% of their decision time. The uncertainty-based ranking
 variant tied the v3 tree at the larger budget.
 
+The [move training pilot](MOVE_TRAINING.md) starts the next experiment
+with a shared policy and outcome transformer trained from self-play.
+One RTX 5070 sustained 214,292 decisions per second across 1,536 games.
+This measures the cost of move learning before fitting a belief network.
+
 ### Time scaling
 
 Tuned defaults at 1 s against 0.25 s per decision, 200 games, seed 50, 10
