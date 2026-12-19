@@ -37,12 +37,15 @@ class MoveTest(unittest.TestCase):
         )
 
     def test_history_distinguishes_move_order_but_ignores_batch_padding(self):
+        from lab.history_probe import probes
+
         torch.manual_seed(37)
-        deal = [0, 1, 5, 2, 3, 7, 9, 10, 11]
-        rows = [
-            np.frombuffer(kahuna_rs.move_input(deal + order, True), dtype="<f4")
-            for order in ([0, 3], [3, 0])
-        ]
+        pair = next(probes(random.Random(540), 1))
+        left, right = map(state_after, pair)
+        for a, b in zip(left.hands, right.hands, strict=True):
+            self.assertCountEqual(a, b)
+        self.assertNotEqual(left.information_state_key(0), right.information_state_key(0))
+        rows = [np.frombuffer(kahuna_rs.move_input(h, True), dtype="<f4") for h in pair]
         x = torch.tensor(np.stack(rows))
         self.assertTrue(torch.equal(x[0, :BOARD_END], x[1, :BOARD_END]))
         net = MoveNet(16, 1, history=True)
