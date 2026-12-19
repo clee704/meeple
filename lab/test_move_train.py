@@ -48,6 +48,50 @@ class MoveTest(unittest.TestCase):
                 self.assertFalse(torch.equal(left, right))
                 self.assertEqual(kahuna_rs.move_input(a), kahuna_rs.move_input(b))
                 self.assertNotEqual(kahuna_rs.move_input(a, True), kahuna_rs.move_input(b, True))
+                self.assertNotEqual(
+                    kahuna_rs.move_input(a, expanded=True), kahuna_rs.move_input(b, expanded=True)
+                )
+
+    def test_recent_training_and_inference_use_the_same_window(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            path = Path(d) / "recent.pt"
+            train(
+                Namespace(
+                    device="cpu",
+                    seed=61,
+                    history=False,
+                    recent=True,
+                    expanded=True,
+                    batch=3,
+                    steps=70,
+                    width=16,
+                    layers=1,
+                    iterations=1,
+                    snapshots=[],
+                    out=path,
+                )
+            )
+            agent = make_agent(f"move:path={path},weights=current")
+            env = agent.env(1, 5, record=True)
+            rows = []
+            while True:
+                row = np.frombuffer(env.observe(), dtype="<f4")
+                rows.append(row)
+                legal = np.flatnonzero(row[1 : MOVES + 1])
+                if env.step([int(legal[0])]) != [-2]:
+                    break
+            (actions,) = env.completed()
+            game = state_after([])
+            cursor = 0
+            for i, a in enumerate(actions):
+                if not game.pending:
+                    np.testing.assert_array_equal(rows[cursor], agent.input_row(actions[:i]))
+                    cursor += 1
+                game = game.apply_action(a)
+            self.assertEqual(cursor, len(rows))
+            self.assertGreater(cursor, 32)
+            self.assertEqual(rows[0].size, 1 + MOVES + 13 * 31 + 1)
+            self.assertAlmostEqual(sum(agent.probabilities(actions[:9])), 1, places=5)
 
     def test_custom_opponents_use_current_weights_and_preserve_rival_specs(self):
         from lab.move_study import matches
@@ -88,6 +132,8 @@ class MoveTest(unittest.TestCase):
                     device="cpu",
                     seed=41,
                     history=True,
+                    expanded=False,
+                    recent=False,
                     batch=4,
                     steps=160,
                     width=16,
@@ -190,6 +236,8 @@ class MoveTest(unittest.TestCase):
                     device="cpu",
                     seed=40,
                     history=False,
+                    expanded=False,
+                    recent=False,
                     batch=4,
                     steps=18,
                     width=16,

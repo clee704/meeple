@@ -20,13 +20,13 @@ from meeple.games.kahuna.engine import (
 from meeple.games.kahuna.graph import BRIDGES, ISLAND_BRIDGES, ISLANDS, MAJORITY
 
 
-def position(s: KahunaState) -> np.ndarray:
-    """Reconstruct the frozen Mako v1 layout using only visible fields."""
+def position(s: KahunaState, expanded=False) -> np.ndarray:
+    """Reconstruct the selected layout using only visible fields."""
     me = s.to_move
     other = 1 - me
     mask = np.zeros(NUM_ACTIONS, dtype="<f4")
     mask[list(s.legal_actions())] = 1
-    turn = np.zeros(29, dtype="<f4")
+    turn = np.zeros(31 if expanded else 29, dtype="<f4")
     turn[:10] = (
         len(s.hands[me]),
         len(s.hands[other]),
@@ -39,6 +39,8 @@ def position(s: KahunaState) -> np.ndarray:
         s.discarded_this_turn,
         s.previous_turn_was_skip,
     )
+    if expanded:
+        turn[10:12] = s.scores[me], s.scores[other]
     islands = np.zeros((len(ISLANDS), len(turn)), dtype="<f4")
     for name, i in ISLAND.items():
         owners = [s.bridges[j] for j in ISLAND_BRIDGES[name]]
@@ -55,7 +57,10 @@ def position(s: KahunaState) -> np.ndarray:
             s.face_up.count(name),
             owners.count(None),
         )
-        islands[i, 26:] = [card == name for card in s.face_up]
+        islands[i, 26:29] = [card == name for card in s.face_up]
+        if expanded:
+            islands[i, 7] = s.discard.count(name)
+            islands[i, 29:] = s.faceup_takes[me][i], s.hidden_discards[me].count(name)
     for (a, b), owner in zip(BRIDGES, s.bridges, strict=True):
         for i, j in ((ISLAND[a], ISLAND[b]), (ISLAND[b], ISLAND[a])):
             if owner is None:
@@ -109,23 +114,37 @@ def decode(ids: np.ndarray) -> str:
     return f"p{me}|" + ";".join(entries)
 
 
+def inputs(actions):
+    return (
+        kahuna_rs.move_input(actions),
+        kahuna_rs.move_input(actions, True),
+        kahuna_rs.move_input(actions, expanded=True),
+        kahuna_rs.move_input(actions, expanded=True, recent=True),
+    )
+
+
 def check(s, actions, seed, policies):
     expected = position(s)
-    plain = kahuna_rs.move_input(actions)
-    full = kahuna_rs.move_input(actions, True)
+    rows = inputs(actions)
+    plain, full, expanded, recent = rows
     if plain != expected.tobytes() or not full.startswith(plain):
         raise ValueError(f"position or legal mask mismatch at {actions}")
     ids = np.frombuffer(full, dtype="<f4", offset=len(plain))
     key = s.information_state_key(s.to_move)
     if decode(ids) != key:
         raise ValueError(f"history mismatch at {actions}")
+    entries = key.split("|")[1].split(";")
+    moves = [i for i, entry in enumerate(entries) if not entry.startswith("chance:")]
+    suffix = ids[: len(entries) - moves[-32:][0]].tobytes() if moves else bytes(4)
+    if expanded != position(s, True).tobytes() or recent != expanded + suffix:
+        raise ValueError(f"expanded position or recent history mismatch at {actions}")
 
     sample = kahuna_rs.resample(actions, s.to_move, seed)
     if sample == actions:
         return False
     if state_after(sample).information_state_key(s.to_move) != key:
         raise ValueError(f"resampling changed the observation at {actions}")
-    if kahuna_rs.move_input(sample) != plain or kahuna_rs.move_input(sample, True) != full:
+    if inputs(sample) != rows:
         raise ValueError(f"hidden information changed the input at {actions}")
     for policy in policies:
         if policy.probabilities(actions) != policy.probabilities(sample):

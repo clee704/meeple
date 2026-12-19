@@ -45,9 +45,11 @@ class HistoryAttention(nn.Module):
 
 
 class MoveNet(nn.Module):
-    def __init__(self, width, layers, history=False):
+    def __init__(self, width, layers, history=False, expanded=False):
         super().__init__()
-        self.project = nn.Linear(INPUTS, width)
+        inputs = kahuna_rs.EXPANDED_MOVE_SHAPE[1] if expanded else INPUTS
+        self.board_end = 1 + MOVES + TOKENS * inputs
+        self.project = nn.Linear(inputs, width)
         self.position = nn.Parameter(torch.randn(TOKENS, width) * 0.02)
         self.encoder = nn.Sequential(
             *(
@@ -62,10 +64,10 @@ class MoveNet(nn.Module):
 
     def forward(self, rows):
         legal = rows[:, 1 : MOVES + 1].bool()
-        tokens = rows[:, MOVES + 1 : BOARD_END].reshape(-1, TOKENS, INPUTS)
+        tokens = rows[:, MOVES + 1 : self.board_end].reshape(-1, TOKENS, self.project.in_features)
         x = self.project(tokens) + self.position
         if self.history is not None:
-            x = self.history(x, rows[:, BOARD_END:].long())
+            x = self.history(x, rows[:, self.board_end :].long())
         x = self.encoder(x)
         logits = self.head(x[:, 0]).float()
         policy = logits[:, :MOVES].masked_fill(~legal, -1e9).log_softmax(-1)
@@ -158,8 +160,9 @@ def train(args):
                 raise FileExistsError(path)
     device = torch.device(args.device)
     torch.manual_seed(args.seed)
-    env = kahuna_rs.SelfPlay(args.batch, args.seed, args.history)
-    model = MoveNet(args.width, args.layers, args.history).to(device)
+    history = args.history or args.recent
+    env = kahuna_rs.SelfPlay(args.batch, args.seed, history, args.expanded, args.recent)
+    model = MoveNet(args.width, args.layers, history, args.expanded).to(device)
     average = copy.deepcopy(model).requires_grad_(False)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
     print(
@@ -170,7 +173,9 @@ def train(args):
                 steps=args.steps,
                 width=args.width,
                 layers=args.layers,
-                history=args.history,
+                history=history,
+                expanded=args.expanded,
+                recent=args.recent,
                 seed=args.seed,
                 iterations=args.iterations,
                 snapshots=sorted(snapshots),
@@ -232,7 +237,9 @@ def train(args):
                     dict(
                         width=args.width,
                         layers=args.layers,
-                        history=args.history,
+                        history=history,
+                        expanded=args.expanded,
+                        recent=args.recent,
                         iteration=i,
                         seed=args.seed,
                         model=average.state_dict(),
@@ -251,7 +258,16 @@ def main():
     parser.add_argument("--layers", type=int, default=3)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--seed", type=int, default=37)
-    parser.add_argument("--history", action="store_true", help="attend to all observed events")
+    parser.add_argument(
+        "--expanded", action="store_true", help="retain both takes, discard types and scores"
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--history", action="store_true", help="attend to all observed events")
+    mode.add_argument(
+        "--recent",
+        action="store_true",
+        help="attend to the last 32 player actions and their outcomes",
+    )
     parser.add_argument(
         "--out", type=Path, help="save the final moving average and current weights for evaluation"
     )
