@@ -9,6 +9,22 @@ from meeple.games.kahuna.engine import DRAW_BLIND
 
 @unittest.skipUnless(have_kahuna_rs(), "needs the kahuna_rs wheel")
 class PlannerTest(unittest.TestCase):
+    def test_replication_multiplies_only_work_and_counts_comparisons_once(self):
+        from lab.plan_study import GROUPS, THRESHOLD, scale
+
+        self.assertEqual(
+            scale("plan:method=gravel,budget=8,width=2,plies=2,eta=120"),
+            "plan:method=gravel,budget=40,width=2,plies=2,eta=120",
+        )
+        self.assertEqual(scale("rs:policy=3,iterations=960"), "rs:policy=3,iterations=4800")
+        pairs = [(seed, a, b) for seed, matches in GROUPS.values() for a, b in matches]
+        self.assertEqual(len(set(pairs)), len(pairs))
+        self.assertAlmostEqual(len(pairs) * 2 / THRESHOLD, 0.05)
+        for _, a, b in pairs:
+            self.assertNotEqual(a, b)
+            for s in (a, b):
+                make_agent(s)
+
     def test_variance_interval_pairs_the_two_estimates_per_game(self):
         from lab.plan_variance import summarize
 
