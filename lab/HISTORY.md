@@ -3,7 +3,15 @@
 We trained a second transformer with the same board features as
 [Mako v1](MOVE_TRAINING.md) and access to the full sequence of events
 visible to the acting player. Both policies sample a legal move directly.
-Neither uses search. We kept Mako v1 as the playable agent.
+Neither uses search.
+
+**Keep Mako v1 for play.** In the fixed-size repeat the history policy
+scored 51.07% when we matched self-play decisions. It took 26% longer
+to train and 19% longer per action. At the checkpoint closest to Mako's
+training time it scored 46.29%. Both comparisons concern one training
+seed. More deals reduce uncertainty about these frozen policies, but
+independent training runs would be needed to establish a general
+advantage for either architecture.
 
 ## Matches against Mako v1
 
@@ -27,6 +35,25 @@ with threshold 80 per tail for simultaneous 95% coverage. We checked at
 200 pairs and every 100 pairs thereafter until each interval excluded
 50% or lay inside 47–53%. [All looks](history-holdout.jsonl) are
 cumulative. The two results cleared the threshold narrowly.
+
+### Fixed-size repeat
+
+Stopping when an interval clears 50% can inflate the apparent margin.
+We [fixed the repeat size](https://github.com/clee704/meeple/issues/37#issuecomment-7873833715)
+before playing any of the new deals. We reused both checkpoints and
+played each against Mako on all 10,000 pairs from seed 541.
+
+| History iterations | Wins / losses / draws | History score | Adjusted interval | History / Mako ms |
+|---|---:|---:|---:|---:|
+| 2,400 | 9,243 / 10,728 / 29 | 46.29% | 45.51–47.07% | 0.617 / 0.520 |
+| 3,200 | 10,202 / 9,775 / 23 | 51.07% | 50.28–51.85% | 0.617 / 0.521 |
+
+The [raw results](history-repeat.jsonl) contain ordinary 95% intervals.
+The table uses the mean of the pair scores ±2.2414 standard errors,
+giving approximate 95% simultaneous coverage across the two repeat
+matches. Times are per action including forced moves, excluding model
+loading. The later model's advantage was small and both results agree
+in direction with the earlier test.
 
 ## Learning curves
 
@@ -142,9 +169,16 @@ for i, suffix in [(2400, "-i2400"), (3200, "")]:
     a = f"move:path=lab/selfplay/history-37{suffix}.pt,weights=current"
     out = Path(f"lab/selfplay/history-holdout-i{i}.jsonl")
     compare(f"history{i}", 8, out, None, 538, [(a, "mako-v1")], 80)'
+for suffix in -i2400 ''
+do
+    run_study "$dir/history-37$suffix.pt" --opponent mako-v1 --seed 541 \
+        --workers 8 --pairs 10000 --out "$dir/history-repeat$suffix.jsonl"
+done
 uv run --with "$WHEEL" python -m lab.history_probe mako-v1 \
     move:path=lab/selfplay/history-37.pt,weights=current
 ```
 
 To check an earlier draw-order result, replace `history-37.pt` with the
-corresponding snapshot. The probe uses seed 540.
+corresponding snapshot. The probe uses seed 540. To play the local
+history checkpoint in the lab, use
+`uv run --with "$WHEEL" python -m lab.play --agent mako-v1 --agent move:path=lab/selfplay/history-37.pt,weights=current`.
