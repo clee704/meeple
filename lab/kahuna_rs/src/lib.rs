@@ -6,6 +6,7 @@
 
 mod ataraxos;
 mod belief;
+mod belief_flow;
 mod determinize;
 mod engine;
 mod eval;
@@ -405,6 +406,7 @@ fn resample_hands(
 #[pymodule]
 fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     belief::register(m)?;
+    belief_flow::register(m)?;
     selfplay::register(m)?;
     m.add_class::<PySearcher>()?;
     m.add_class::<research::Planner>()?;

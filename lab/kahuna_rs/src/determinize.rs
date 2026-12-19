@@ -423,7 +423,42 @@ impl Flow {
         let total = *self.cumulative.last()?;
         let threshold = rng.random() * total;
         let index = self.cumulative.partition_point(|&sum| sum <= threshold);
-        let mut key = self.finals[index.min(self.finals.len() - 1)];
+        self.backward(index.min(self.finals.len() - 1), rng)
+    }
+
+    /// Opponent hand, private discards and mass for each reachable final state.
+    pub(crate) fn states(&self) -> impl Iterator<Item = (Counts, Counts, f64)> + '_ {
+        let mut previous = 0.0;
+        self.finals
+            .iter()
+            .zip(&self.cumulative)
+            .map(move |(&key, &sum)| {
+                let weight = sum - previous;
+                previous = sum;
+                let zone = |shift| std::array::from_fn(|i| count(key, shift, i));
+                (zone(0), zone(X_SHIFT), weight)
+            })
+    }
+
+    /// Reconstruct the hidden events given a final state selected by the belief net.
+    pub(crate) fn history_for(
+        &self,
+        index: usize,
+        entries: &[Entry],
+        viewer: usize,
+        rng: &mut Rng,
+    ) -> Result<Vec<i64>, String> {
+        let choices = self
+            .backward(index, rng)
+            .ok_or("inconsistent final state")?;
+        let mut history = Vec::new();
+        apply(entries, viewer, &choices, &mut history)
+            .ok_or("the engine rejected a sampled world")?;
+        Ok(history)
+    }
+
+    fn backward(&self, index: usize, rng: &mut Rng) -> Option<Choices> {
+        let mut key = *self.finals.get(index)?;
         let mut decision = self.before.len();
         let (mut draws, mut discards) = (Vec::new(), Vec::new());
         for position in (0..self.ops.len()).rev() {
