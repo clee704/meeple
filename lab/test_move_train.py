@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import math
+import random
 import tempfile
 import unittest
 from argparse import Namespace
@@ -19,12 +20,60 @@ if HAVE_DEPS:
     import kahuna_rs
     import numpy as np
 
-    from lab.move_train import MOVES, MoveNet, objective, targets, train
+    from lab.check_kahuna_rs import state_after
+    from lab.move_train import BOARD_END, MOVES, MoveNet, objective, targets, train
     from lab.tournament import make_agent, play_game
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class MoveTest(unittest.TestCase):
+    def test_history_distinguishes_move_order_but_ignores_batch_padding(self):
+        torch.manual_seed(37)
+        deal = [0, 1, 5, 2, 3, 7, 9, 10, 11]
+        rows = [
+            np.frombuffer(kahuna_rs.move_input(deal + order, True), dtype="<f4")
+            for order in ([0, 3], [3, 0])
+        ]
+        x = torch.tensor(np.stack(rows))
+        self.assertTrue(torch.equal(x[0, :BOARD_END], x[1, :BOARD_END]))
+        net = MoveNet(16, 1, history=True)
+        p, v = net(x)
+        self.assertFalse(torch.allclose(p[0].exp(), p[1].exp()))
+        padded = torch.nn.functional.pad(x, (0, 17))
+        torch.testing.assert_close(net(padded), (p, v))
+
+    def test_history_trains_across_game_resets_and_reloads_for_play(self):
+        torch.manual_seed(41)
+        initial = MoveNet(16, 1, history=True)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            path = Path(d) / "history.pt"
+            train(
+                Namespace(
+                    device="cpu",
+                    seed=41,
+                    history=True,
+                    batch=4,
+                    steps=160,
+                    width=16,
+                    layers=1,
+                    iterations=1,
+                    snapshots=[],
+                    out=path,
+                )
+            )
+            agent = make_agent(f"move:path={path},weights=current")
+            self.assertFalse(
+                torch.equal(initial.history.event.weight, agent.net.history.event.weight)
+            )
+            deal = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+            self.assertEqual(
+                agent.probabilities(deal), agent.probabilities(deal[:3] + [8] + deal[4:])
+            )
+            self.assertIn(
+                agent.select_action(state_after(deal), random.Random(4)),
+                kahuna_rs.policy_inputs(deal)[0],
+            )
+
     def test_holdout_freezes_current_weights_and_scales_both_searches(self):
         from lab.move_study import holdout_matches, matches
 
@@ -104,6 +153,7 @@ class MoveTest(unittest.TestCase):
                 Namespace(
                     device="cpu",
                     seed=40,
+                    history=False,
                     batch=4,
                     steps=18,
                     width=16,

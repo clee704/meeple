@@ -14,12 +14,17 @@ class MoveAgent(Agent):
         if weights not in ("current", "ema"):
             raise ValueError("choose current or ema weights")
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-        self.net = MoveNet(checkpoint["width"], checkpoint["layers"]).eval()
+        self.net = MoveNet(
+            checkpoint["width"], checkpoint["layers"], checkpoint.get("history", False)
+        ).eval()
         self.net.load_state_dict(checkpoint["model" if weights == "ema" else "current"])
 
     @torch.inference_mode()
     def probabilities(self, actions):
-        raw = kahuna_rs.move_input(actions)
+        if self.net.history is None:
+            raw = kahuna_rs.move_input(actions)
+        else:
+            raw = kahuna_rs.move_input(actions, True)
         x = torch.from_numpy(np.frombuffer(raw, dtype="<f4").copy())
         logp, _ = self.net(x[None, :])
         return logp[0].exp().tolist()

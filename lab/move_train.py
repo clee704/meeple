@@ -16,13 +16,36 @@ import kahuna_rs
 import numpy as np
 import torch
 from torch import nn
-from torch.nn.functional import cross_entropy
+from torch.nn.functional import cross_entropy, scaled_dot_product_attention
 
 TOKENS, INPUTS, MOVES = kahuna_rs.MOVE_SHAPE
+BOARD_END = 1 + MOVES + TOKENS * INPUTS
+
+
+class HistoryAttention(nn.Module):
+    """Each board token attends to the mover's entire observed game, newest first."""
+
+    def __init__(self, width):
+        super().__init__()
+        self.query = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 32))
+        self.event = nn.Embedding(kahuna_rs.HISTORY_VOCAB, 64, padding_idx=0)
+        # Each of 3 decks of 24 cards bounds the deals, draws, cards spent
+        # and skips before draws. Allow extra skips at the end of the game.
+        self.age = nn.Parameter(torch.randn(4 * 3 * 24 + 4, 64) * 0.2)
+        self.output = nn.Linear(32, width)
+
+    def forward(self, board, ids):
+        batch, length = ids.shape
+        q = self.query(board).view(batch, TOKENS, 2, 16).transpose(1, 2)
+        events = self.event(ids) + self.age[:length]
+        k, v = events.view(batch, length, 2, 2, 16).permute(2, 0, 3, 1, 4).unbind()
+        mask = ids[:, None, None, :] != 0
+        x = scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        return board + self.output(x.transpose(1, 2).reshape(batch, TOKENS, 32))
 
 
 class MoveNet(nn.Module):
-    def __init__(self, width, layers):
+    def __init__(self, width, layers, history=False):
         super().__init__()
         self.project = nn.Linear(INPUTS, width)
         self.position = nn.Parameter(torch.randn(TOKENS, width) * 0.02)
@@ -35,11 +58,15 @@ class MoveNet(nn.Module):
             )
         )
         self.head = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, MOVES + 3))
+        self.history = HistoryAttention(width) if history else None
 
     def forward(self, rows):
         legal = rows[:, 1 : MOVES + 1].bool()
-        tokens = rows[:, MOVES + 1 :].reshape(-1, TOKENS, INPUTS)
-        x = self.encoder(self.project(tokens) + self.position)
+        tokens = rows[:, MOVES + 1 : BOARD_END].reshape(-1, TOKENS, INPUTS)
+        x = self.project(tokens) + self.position
+        if self.history is not None:
+            x = self.history(x, rows[:, BOARD_END:].long())
+        x = self.encoder(x)
         logits = self.head(x[:, 0]).float()
         policy = logits[:, :MOVES].masked_fill(~legal, -1e9).log_softmax(-1)
         return policy, logits[:, MOVES:]
@@ -97,9 +124,11 @@ def collect(env, net, size, steps, device):
             a = (old - torch.empty_like(old).exponential_().log()).argmax(1)
             results.append(env.step(a.tolist()))
             data.append((x, old, a, logits.softmax(1)))
-    x, old, a, values = (torch.stack(col) for col in zip(*data, strict=True))
+    # History lengths vary across steps. Keep each batch at its own width.
+    x, old, a, values = zip(*data, strict=True)
     results = np.asarray(results)
-    adv, outcome = targets(x[:, :, 0].long().cpu().numpy(), results, values.cpu().numpy())
+    seats = torch.stack([batch[:, 0] for batch in x]).long().cpu().numpy()
+    adv, outcome = targets(seats, results, torch.stack(values).cpu().numpy())
     cutoff = max(0.01, np.quantile(np.abs(adv), 0.75))
     rows = []
     for t in range(steps):
@@ -129,8 +158,8 @@ def train(args):
                 raise FileExistsError(path)
     device = torch.device(args.device)
     torch.manual_seed(args.seed)
-    env = kahuna_rs.SelfPlay(args.batch, args.seed)
-    model = MoveNet(args.width, args.layers).to(device)
+    env = kahuna_rs.SelfPlay(args.batch, args.seed, args.history)
+    model = MoveNet(args.width, args.layers, args.history).to(device)
     average = copy.deepcopy(model).requires_grad_(False)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
     print(
@@ -141,6 +170,7 @@ def train(args):
                 steps=args.steps,
                 width=args.width,
                 layers=args.layers,
+                history=args.history,
                 seed=args.seed,
                 iterations=args.iterations,
                 snapshots=sorted(snapshots),
@@ -165,7 +195,7 @@ def train(args):
         for t, keep in rows:
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-                loss = objective(model, *(v[t, keep] for v in tensors), alpha)
+                loss = objective(model, *(v[t][keep] for v in tensors), alpha)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 0.267)
             optimizer.step()
@@ -202,6 +232,7 @@ def train(args):
                     dict(
                         width=args.width,
                         layers=args.layers,
+                        history=args.history,
                         iteration=i,
                         seed=args.seed,
                         model=average.state_dict(),
@@ -220,6 +251,7 @@ def main():
     parser.add_argument("--layers", type=int, default=3)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--seed", type=int, default=37)
+    parser.add_argument("--history", action="store_true", help="attend to all observed events")
     parser.add_argument(
         "--out", type=Path, help="save the final moving average and current weights for evaluation"
     )
