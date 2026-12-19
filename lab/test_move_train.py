@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import tempfile
 import unittest
 from argparse import Namespace
@@ -18,11 +19,36 @@ if HAVE_DEPS:
     import kahuna_rs
     import numpy as np
 
-    from lab.move_train import MOVES, MoveNet, targets, train
+    from lab.move_train import MOVES, MoveNet, objective, targets, train
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class MoveTest(unittest.TestCase):
+    def test_policy_clips_both_signs_and_charges_reverse_kl(self):
+        # A move with odds 3:1 against a uniform old policy has ratio 1.5.
+        # Its complement has ratio 0.5. Both gains should hit their clip.
+        net = MoveNet(16, 1)
+        with torch.no_grad():
+            net.head[-1].weight.zero_()
+            net.head[-1].bias.zero_()
+            net.head[-1].bias[0] = math.log(3)
+        x = torch.zeros(2, len(kahuna_rs.SelfPlay(1, 1).observe()) // 4)
+        x[:, 1:3] = 1
+        old = torch.full((2, MOVES), -1e9)
+        old[:, :2] = -math.log(2)
+        loss = objective(
+            net,
+            x,
+            old,
+            torch.tensor([0, 1]),
+            torch.tensor([1.0, -1.0]),
+            torch.tensor([[1.0, 0, 0], [0, 1.0, 0]]),
+            0.05,
+        )
+        kl = 0.75 * math.log(1.5) + 0.25 * math.log(0.5)
+        expected = math.log(3) - (1.2 - 0.8) / 2 + 0.15 * kl
+        self.assertAlmostEqual(loss.item(), expected, places=6)
+
     def test_same_seat_returns_across_repeated_actions_and_reset(self):
         # Seat 0 moves twice, seat 1 ends this game, then the next is drawn.
         seats = np.array([[0], [0], [1], [0], [1], [0]])
