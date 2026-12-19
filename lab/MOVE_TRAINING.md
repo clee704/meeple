@@ -1,12 +1,65 @@
 # Kahuna move training on one GPU
 
-The home server has enough capacity for the first stage of the
-[search study](PLANNING.md). Use the RTX 5070 for batched self-play
-and the CPU for tests. Start with 1,536 simultaneous games. Doubling the
-batch yielded a modest throughput gain and changed the number of samples
-behind each gradient step. The larger network fit comfortably too.
+We train a shared policy by self-play and then sample a move directly
+from it. After 800 training iterations the policy scored 46.75% against
+the [960-iteration tree](PLANNING.md) and 42.25% against paired search.
+These are preliminary measurements on one training seed. Neither the
+training nor the policy's own moves use search.
 
-## Measured throughput
+## Playing strength
+
+At each checkpoint we freeze the current weights and their exponential
+moving average (EMA). Each table entry scores 400 games on 200 deals,
+playing each deal from both seats. A draw counts as half. Times are
+cumulative minutes of training, including the first iteration.
+
+| Iteration | Minutes | Current vs greedy | vs tree 64 | vs tree 960 | vs paired 840 | vs EMA |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 2.44 | 94% | 15.38% | 0.75% | 0.75% | 100% |
+| 400 | 9.67 | 100% | 90.50% | 14.25% | 14.75% | 100% |
+| 800 | 19.41 | 100% | 97.75% | 46.75% | 42.25% | 99.75% |
+
+| Iteration | EMA vs random | vs greedy | vs tree 64 | vs tree 960 | vs paired 840 |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 54.50% | 0.50% | 0% | 0% | 0% |
+| 400 | 86.50% | 6.50% | 0% | 0% | 0% |
+| 800 | 99.00% | 40.50% | 5.00% | 0% | 0% |
+
+The current weights won all games against random. The EMA starts from
+the random initialization. Its coefficient on that initial parameter
+vector is 0.999 raised to the iteration count, still 45% at 800.
+
+The [learning curve protocol](https://github.com/clee704/meeple/issues/37#issuecomment-7864967370)
+uses one training seed (37) and the same deals at every checkpoint.
+Seed 530 covers random, greedy, the small tree and the direct comparison
+between weights. We [added the stronger controls](https://github.com/clee704/meeple/issues/37#issuecomment-7865096790)
+on seed 532 after the current weights passed the small tree at 400.
+The [match records](move-matches.jsonl) include approximate 95% intervals
+from the standard error across pairs, unadjusted for multiple comparisons.
+A null interval means all pairs had the same score. The
+[training log](move-learning.jsonl) gives the configuration, then totals,
+average loss and peak reserved memory per 100 iterations. The checkpoint
+rows include SHA-256 digests of the original files.
+
+### Fresh deals
+
+We [fixed the final test](https://github.com/clee704/meeple/issues/37#issuecomment-7865283792)
+before evaluating the 1,600, 2,400 and 3,200 checkpoints. Use the current
+weights at iteration 3,200 against the two stronger searches, those same
+searches with five times the work, and the EMA. Use seed 533 and the
+[paired sequential test](ROLLOUTS.md#design-and-reproduction) with a
+per-tail threshold of 200 for 95% simultaneous coverage across five
+matches. Check after 200 pairs and every 100 additional pairs. Stop
+a match when the interval excludes 50% or lies wholly inside 47–53%.
+Scores at stopping can overstate the effect.
+
+These tests measure the strength of individual checkpoints against agents
+using the older v3 policy and NN4 leaf. They cannot isolate the effect
+of adding search to the new policy or estimate variation across training
+seeds. They also leave Ataraxos's separate belief training and its use
+in search untested.
+
+## Throughput pilot
 
 Each run starts from fresh weights with seed 37. One iteration plays
 202 player actions per game and trains for one epoch on the selected
@@ -62,22 +115,17 @@ tiebreak and deals a new game in that slot.
   uniform legal moves, and the outcome cross-entropy. Use the schedules
   and gradient clip from Table S7. Update the evaluation weights with
   decay 0.999 after each iteration.
-* This pilot uses a smaller architecture, a single GPU and a Kahuna
+* This adaptation uses a smaller architecture, a single GPU and a Kahuna
   observation summary. The seat-specific setup policy from Stratego
-  has no analogue here. The output checkpoint contains only the moving
-  average for evaluation. After 100 iterations it still carries about
-  90% of its initialization weight.
-
-This is a capacity test. It does not measure playing strength or the cost
-of training an autoregressive belief network, search, tournaments or
-Gravel's public-belief expert iteration. Measure each of those separately
-before deciding whether to rent capacity. Next, compare policy strength
-at multiple checkpoints and across seeds before fixing a training budget.
+  has no analogue here. The throughput pilot saved only the average.
+  The longer run saves both sets of weights for evaluation.
 
 ## Reproduction
 
-Build a release [wheel](kahuna_rs/README.md#build) from 03187f4. The
-Linux wheel used x86-64-v3. Set `WHEEL` to the local wheel path.
+Build a release [wheel](kahuna_rs/README.md#build) and set `WHEEL` to
+its path. The throughput pilot used 03187f4. The longer training run used
+22c9e19 with the x86-64-v3 simulator from f7b1c64. Use ac5663d or later
+to run the whole experiment, including the tests on fresh deals.
 The GPU runs used PyTorch 2.12.1 with CUDA 13.0 and bfloat16 autocast.
 Use a new output path for each checkpoint.
 
@@ -95,8 +143,32 @@ train_moves --batch 3072 --iterations 6
 train_moves --batch 1536 --width 256 --layers 6 --iterations 6
 mkdir -p lab/selfplay
 train_moves --batch 1536 --iterations 100 --out lab/selfplay/check-moves.pt
+train_moves --seed 37 --batch 1536 --iterations 3200 --snapshots 100 400 800 1600 2400 \
+    --out lab/selfplay/moves-37-a.pt | tee lab/selfplay/moves-37-a.jsonl
 ```
 
 For the local CPU check, use the native wheel and run
 `train_moves --device cpu --batch 128 --iterations 3`. CUDA timing and
 training trajectories can vary across runs.
+
+For evaluation copy the weights to the test machine and use its native
+wheel. The matches use Python 3.12, PyTorch 2.12.1 and one OpenMP thread
+per worker on an Apple M4. The [agent](move_agent.py) samples a legal
+action from each softmax without lookahead. The Rust encoder rebuilds
+the same observation as in training. A forced action skips the network.
+
+```sh
+export OMP_NUM_THREADS=1
+study_moves() {
+    uv run --with "$WHEEL" python -m lab.move_study "$@"
+}
+dir=lab/selfplay
+for i in 100 400 800 1600 2400 3200
+do
+    path=$dir/moves-37-a-i$i.pt
+    if [ "$i" = 3200 ]; then path=$dir/moves-37-a.pt; fi
+    study_moves "$path" --out "$dir/move-eval-s37-i$i.jsonl"
+    study_moves "$path" --seed 532 --workers 7 --search --out "$dir/move-search-s37-i$i.jsonl"
+done
+study_moves "$dir/moves-37-a.pt" --workers 8 --holdout --out "$dir/move-holdout.jsonl"
+```
