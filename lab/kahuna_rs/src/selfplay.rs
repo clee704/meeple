@@ -45,6 +45,17 @@ fn encode(s: &State) -> [f32; ROW] {
     x
 }
 
+/// Reuse the self-play observation at an external tournament decision.
+#[pyfunction]
+fn move_input<'py>(py: Python<'py>, history: Vec<i64>) -> PyResult<Bound<'py, PyBytes>> {
+    let state = crate::decision(&history)?;
+    let row: Vec<_> = encode(&state)
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    Ok(PyBytes::new(py, &row))
+}
+
 fn deal(s: &mut State, rng: &mut Rng) {
     while s.is_pending() {
         s.apply_chance(s.pile_card(rng.below(s.pile_len as usize)));
@@ -120,6 +131,7 @@ impl SelfPlay {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SelfPlay>()?;
+    m.add_function(wrap_pyfunction!(move_input, m)?)?;
     m.add("MOVE_SHAPE", (TOKENS, WIDTH, NUM_ACTIONS))?;
     Ok(())
 }

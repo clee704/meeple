@@ -20,6 +20,7 @@ if HAVE_DEPS:
     import numpy as np
 
     from lab.move_train import MOVES, MoveNet, objective, targets, train
+    from lab.tournament import make_agent, play_game
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
@@ -103,6 +104,19 @@ class MoveTest(unittest.TestCase):
                 checkpoint["model"][key],
                 first["model"][key].lerp(checkpoint["current"][key], 0.001),
             )
+            ema = f"move:path={path}"
+            current = ema + ",weights=current"
+            agent = make_agent(ema)
+            h = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+            probs = agent.probabilities(h)
+            self.assertEqual(probs, agent.probabilities(h[:3] + [8] + h[4:]))
+            self.assertNotEqual(probs, make_agent(current).probabilities(h))
+            self.assertEqual(
+                {a for a, p in enumerate(probs) if p > 0},
+                set(kahuna_rs.policy_inputs(h)[0]),
+            )
+            game = play_game((ema, current, 531, 0, True))["game"]
+            self.assertEqual(game, play_game((ema, current, 531, 0, True))["game"])
         after = MoveNet(checkpoint["width"], checkpoint["layers"])
         after.load_state_dict(checkpoint["model"])
         raw = kahuna_rs.SelfPlay(4, 37).observe()

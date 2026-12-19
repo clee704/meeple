@@ -6,6 +6,7 @@ Agent specs: `random`, `greedy`, `rules:NAME,...[@BASE]` (BASE, default
 greedy, plus rules from lab/rules.py), `rs[:key=value,...]` with keys from
 RSAgent's constructor (lab/rs_agent.py), e.g. `rs:iterations=200,rollout=trunc`,
 `plan:method=NAME,budget=N,...` (lab/planner.py),
+`move:path=PATH[,weights=ema|current]` (lab/move_agent.py),
 or `llm[:model=M,cli=claude|codex,effort=E,log=PATH]` (lab/llm.py).
 A version name from lab/versions.py (e.g. `nn2-search-20k-c2`) runs its
 canonical `rs:` spec; result lines keep that spec in `a`/`b` and the names
@@ -161,6 +162,10 @@ def make_agent(spec: str) -> Agent | builds.BuildAgent:
         return RuleAgent(names.split(","), make_agent(base) if base else None)
     if name == "llm":
         return LLMAgent(**dict(item.split("=") for item in filter(None, args.split(","))))
+    if name == "move":
+        from lab.move_agent import MoveAgent
+
+        return MoveAgent(**dict(item.split("=", 1) for item in args.split(",")))
     if name in ("rs", "plan"):
         # Imported here because it needs the kahuna_rs wheel.
         from lab.rs_agent import RSAgent
