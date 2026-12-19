@@ -408,6 +408,7 @@ fn kahuna_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     selfplay::register(m)?;
     m.add_class::<PySearcher>()?;
     m.add_class::<research::Planner>()?;
+    m.add_function(wrap_pyfunction!(gravel::gravel_node, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(resample, m)?)?;
     m.add_function(wrap_pyfunction!(resample_hands, m)?)?;

@@ -57,6 +57,39 @@ fn backup(prob: &[f64], values: &[f64], alpha: f64) -> f64 {
         .sum()
 }
 
+/// The exact small-game check supplies one row per possible deal at a
+/// single information set, in the mover's units. A synchronous sweep
+/// backs up the old policy but returns the updated one for the next sweep.
+#[pyo3::pyfunction]
+pub fn gravel_node(
+    prior: Vec<f64>,
+    deals: Vec<Vec<f64>>,
+    weights: Vec<f64>,
+    eta: f64,
+    alpha: f64,
+) -> pyo3::PyResult<(Vec<f64>, Vec<f64>)> {
+    let mass: f64 = weights.iter().sum();
+    if weights.len() != deals.len()
+        || !mass.is_finite()
+        || mass <= 0.0
+        || weights.iter().any(|&w| w < 0.0)
+        || deals.iter().any(|q| q.len() != prior.len())
+        || prior.iter().any(|&p| !p.is_finite() || p < 0.0)
+        || (prior.iter().sum::<f64>() - 1.0).abs() > 1e-10
+    {
+        return Err(crate::err("invalid prior or weighted payoff table".into()));
+    }
+    let mut q = vec![0.0; prior.len()];
+    for (row, w) in deals.iter().zip(weights) {
+        for (v, x) in q.iter_mut().zip(row) {
+            *v += (w / mass) * x;
+        }
+    }
+    let next = update(&prior, &q, eta, alpha).map_err(crate::err)?;
+    let values = deals.iter().map(|row| backup(&prior, row, alpha)).collect();
+    Ok((next, values))
+}
+
 fn average_payoffs(p: &Planner, deals: &[Deal], rng: &mut Rng) -> Vec<f64> {
     let mut q = vec![0.0; deals[0].state.legal_actions().len];
     for d in deals {
