@@ -1,0 +1,82 @@
+import contextlib
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+from lab._env import have_kahuna_rs
+
+HAVE_DEPS = importlib.util.find_spec("numpy") is not None and have_kahuna_rs()
+if HAVE_DEPS:
+    import torch
+
+    HAVE_DEPS = hasattr(torch, "nn")
+if HAVE_DEPS:
+    import kahuna_rs
+    import numpy as np
+
+    from lab.move_train import MOVES, MoveNet, targets, train
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
+class MoveTest(unittest.TestCase):
+    def test_same_seat_returns_across_repeated_actions_and_reset(self):
+        # Seat 0 moves twice, seat 1 ends this game, then the next is drawn.
+        seats = np.array([[0], [0], [1], [0], [1], [0]])
+        ends = np.array([[-2], [-2], [0], [-2], [-1], [-2]])
+        values = np.array(
+            [[[0.25, 0.75, 0]], [[0.5, 0.5, 0]], *([[[1, 0, 0]]] * 4)], dtype=np.float32
+        )
+        advantage, outcome = targets(seats, ends, values)
+        np.testing.assert_allclose(advantage[:, 0], [1, 1, -2, -1, -1, 0])
+        np.testing.assert_allclose(
+            outcome[:, 0], [[0.9, 0.1, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0]]
+        )
+
+    def test_incomplete_game_bootstraps_only_from_own_next_prediction(self):
+        seats = np.array([[1, 0], [0, 0], [1, 1]])
+        ends = np.array([[-2, -1], [-2, -2], [-2, 1]])
+        values = np.array(
+            [[[0, 1, 0], [1, 0, 0]], [[0, 1, 0], [1, 0, 0]], [[1, 0, 0], [0, 0, 1]]],
+            dtype=np.float32,
+        )
+        adv, out = targets(seats, ends, values)
+        np.testing.assert_allclose(adv, [[2, -1], [0, -2], [0, 1]])
+        np.testing.assert_allclose(out[:, 0], [[1, 0, 0], [0, 1, 0], [1, 0, 0]])
+
+    def test_checkpoint_changes_both_heads_and_never_plays_masked_actions(self):
+        torch.manual_seed(40)
+        before = MoveNet(16, 1)
+        with (
+            tempfile.TemporaryDirectory() as d,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            path = Path(d) / "test.pt"
+            train(
+                Namespace(
+                    device="cpu",
+                    seed=40,
+                    batch=4,
+                    steps=18,
+                    width=16,
+                    layers=1,
+                    iterations=1,
+                    out=path,
+                )
+            )
+            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        after = MoveNet(checkpoint["width"], checkpoint["layers"])
+        after.load_state_dict(checkpoint["model"])
+        raw = kahuna_rs.SelfPlay(4, 37).observe()
+        x = torch.from_numpy(np.frombuffer(raw, dtype="<f4").copy()).reshape(4, -1)
+        legal = x[:, 1 : MOVES + 1].bool()
+        p0, v0 = before(x)
+        p, v = after(x)
+        self.assertFalse(torch.equal(p0, p))
+        self.assertFalse(torch.equal(v0, v))
+        self.assertTrue((p.exp()[~legal] == 0).all())
+        torch.testing.assert_close(p.exp().sum(1), torch.ones(4))
+        self.assertGreater(json.loads(output.getvalue().splitlines()[-1])["selected"], 0)

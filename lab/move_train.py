@@ -1,0 +1,211 @@
+"""Time on-policy move learning for Kahuna. See Ataraxos supplement §S3.4.
+
+The acting seat sees the public board and its own hand. A shared transformer
+predicts legal move logits and win/loss/draw logits. Use uniform legal moves
+as the magnet. Kahuna deals starting hands without a setup policy.
+"""
+
+import argparse
+import copy
+import json
+import math
+import time
+from pathlib import Path
+
+import kahuna_rs
+import numpy as np
+import torch
+from torch import nn
+from torch.nn.functional import cross_entropy
+
+TOKENS, INPUTS, MOVES = kahuna_rs.MOVE_SHAPE
+
+
+class MoveNet(nn.Module):
+    def __init__(self, width, layers):
+        super().__init__()
+        self.project = nn.Linear(INPUTS, width)
+        self.position = nn.Parameter(torch.randn(TOKENS, width) * 0.02)
+        self.encoder = nn.Sequential(
+            *(
+                nn.TransformerEncoderLayer(
+                    width, 4, 4 * width, dropout=0, batch_first=True, norm_first=True
+                )
+                for _ in range(layers)
+            )
+        )
+        self.head = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, MOVES + 3))
+
+    def forward(self, rows):
+        legal = rows[:, 1 : MOVES + 1].bool()
+        tokens = rows[:, MOVES + 1 :].reshape(-1, TOKENS, INPUTS)
+        x = self.encoder(self.project(tokens) + self.position)
+        logits = self.head(x[:, 0]).float()
+        policy = logits[:, :MOVES].masked_fill(~legal, -1e9).log_softmax(-1)
+        return policy, logits[:, MOVES:]
+
+
+def targets(seats, results, values):
+    """Lambda returns over the same player's decisions, across game resets.
+
+    When a chunk ends before that player acts again, bootstrap from their
+    last prediction. That last action then has zero estimated advantage.
+    """
+    n = seats.shape[1]
+    indices = np.arange(n)
+    future = np.full((2, n, 2, 3), np.nan, dtype=np.float32)
+    lam = np.array([[0.5], [0.8]], dtype=np.float32)
+    advantage = np.empty(seats.shape, dtype=np.float32)
+    outcome = np.empty_like(values)
+    labels = np.eye(3, dtype=np.float32)
+    for t in reversed(range(len(seats))):
+        done = results[t] != -2
+        winner = results[t, done]
+        for p in (0, 1):
+            label = np.where(winner == -1, 2, winner != p)
+            future[p, done] = labels[label, None, :]
+        key = seats[t], indices
+        v = values[t, :, None, :]
+        ret = future[key]
+        ret = np.where(np.isnan(ret), v, ret)
+        delta = ret[:, 0] - values[t]
+        advantage[t] = delta[:, 0] - delta[:, 1]
+        outcome[t] = ret[:, 1]
+        future[key] = (1 - lam) * v + lam * ret
+    return advantage, outcome
+
+
+def objective(net, x, old, actions, advantage, outcome, alpha):
+    logp, logits = net(x)
+    ratio = (logp - old).gather(1, actions[:, None]).squeeze(1).exp()
+    gain = torch.minimum(ratio * advantage, ratio.clamp(0.8, 1.2) * advantage)
+    p = logp.exp()
+    kl = (p * (logp - old)).sum(1)
+    uniform = (p * logp).sum(1) + x[:, 1 : MOVES + 1].sum(1).log()
+    return cross_entropy(logits, outcome) + (0.1 * kl + alpha * uniform - gain).mean()
+
+
+@torch.no_grad()
+def collect(env, net, size, steps, device):
+    data, results = [], []
+    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        for _ in range(steps):
+            obs = np.frombuffer(env.observe(), dtype="<f4").reshape(size, -1)
+            x = torch.from_numpy(obs.copy()).to(device)
+            old, logits = net(x)
+            # Gumbel-max draw from the masked policy with one device-to-host copy.
+            a = (old - torch.empty_like(old).exponential_().log()).argmax(1)
+            results.append(env.step(a.tolist()))
+            data.append((x, old, a, logits.softmax(1)))
+    x, old, a, values = (torch.stack(col) for col in zip(*data, strict=True))
+    results = np.asarray(results)
+    adv, outcome = targets(x[:, :, 0].long().cpu().numpy(), results, values.cpu().numpy())
+    cutoff = max(0.01, np.quantile(np.abs(adv), 0.75))
+    rows = []
+    for t in range(steps):
+        keep = np.flatnonzero(np.abs(adv[t]) >= cutoff)
+        if len(keep):
+            rows.append((t, torch.as_tensor(keep, device=device)))
+    tensors = (
+        x,
+        old,
+        a,
+        torch.as_tensor(adv, device=device),
+        torch.as_tensor(outcome, device=device),
+    )
+    return tensors, rows, int((results != -2).sum())
+
+
+def train(args):
+    device = torch.device(args.device)
+    torch.manual_seed(args.seed)
+    env = kahuna_rs.SelfPlay(args.batch, args.seed)
+    model = MoveNet(args.width, args.layers).to(device)
+    average = copy.deepcopy(model).requires_grad_(False)
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    print(
+        json.dumps(
+            dict(
+                device=str(device),
+                batch=args.batch,
+                steps=args.steps,
+                width=args.width,
+                layers=args.layers,
+                seed=args.seed,
+                torch=torch.__version__,
+                parameters=sum(p.numel() for p in model.parameters()),
+            )
+        ),
+        flush=True,
+    )
+    for i in range(1, args.iterations + 1):
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+            torch.cuda.reset_peak_memory_stats()
+        start = time.perf_counter()
+        tensors, rows, games = collect(env, model, args.batch, args.steps, device)
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        collected = time.perf_counter()
+        alpha = 0.05 / i**0.3
+        optimizer.param_groups[0]["lr"] = min(1e-4, max(5e-6, 0.5 / i**1.1))
+        losses = []
+        for t, keep in rows:
+            optimizer.zero_grad(set_to_none=True)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                loss = objective(model, *(v[t, keep] for v in tensors), alpha)
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 0.267)
+            optimizer.step()
+            losses.append(loss.detach())
+        if not losses:
+            raise ValueError("no advantages above the threshold, increase steps or batch size")
+        with torch.no_grad():
+            for ema, current in zip(average.parameters(), model.parameters(), strict=True):
+                ema.lerp_(current, 0.001)
+        loss = torch.stack(losses).mean().item()
+        if not math.isfinite(loss):
+            raise ValueError("non-finite training loss")
+        end = time.perf_counter()
+        del tensors
+        report = dict(
+            iteration=i,
+            games=games,
+            selected=sum(len(k) for _, k in rows),
+            updates=len(rows),
+            loss=loss,
+            collect_s=collected - start,
+            learn_s=end - collected,
+            decisions_per_s=args.batch * args.steps / (end - start),
+        )
+        if device.type == "cuda":
+            report.update(
+                allocated_mib=torch.cuda.max_memory_allocated() / 2**20,
+                reserved_mib=torch.cuda.max_memory_reserved() / 2**20,
+            )
+        print(json.dumps(report), flush=True)
+    if args.out:
+        with args.out.open("xb") as f:
+            torch.save(dict(width=args.width, layers=args.layers, model=average.state_dict()), f)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument("--iterations", type=int, default=5)
+    parser.add_argument("--steps", type=int, default=202)
+    parser.add_argument("--batch", type=int, default=512)
+    parser.add_argument("--layers", type=int, default=3)
+    parser.add_argument("--width", type=int, default=128)
+    parser.add_argument("--seed", type=int, default=37)
+    parser.add_argument(
+        "--out", type=Path, help="save the exponential moving average for evaluation"
+    )
+    args = parser.parse_args()
+    if min(args.iterations, args.steps, args.batch, args.layers, args.width) < 1 or args.width % 4:
+        parser.error("positive sizes required, width must be divisible by four")
+    train(args)
+
+
+if __name__ == "__main__":
+    main()
