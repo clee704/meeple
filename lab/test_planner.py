@@ -4,6 +4,7 @@ import unittest
 
 from lab._env import have_kahuna_rs
 from lab.tournament import make_agent, play_game
+from meeple.games.kahuna.engine import DRAW_BLIND
 
 
 @unittest.skipUnless(have_kahuna_rs(), "needs the kahuna_rs wheel")
@@ -11,13 +12,35 @@ class PlannerTest(unittest.TestCase):
     def test_sampled_action_and_all_values_ignore_private_cards(self):
         hands = ([1, 4, 5, x, 3, 7, 9, 10, 11] for x in (0, 8))
         left, right = hands
-        for method in ("gravel", "ataraxos", "turn", "mean", "race", "paired", "halve", "shallow"):
+        for method in (
+            "gravel",
+            "ataraxos",
+            "turn",
+            "mean",
+            "race",
+            "paired",
+            "halve",
+            "shallow",
+            "coupled",
+        ):
             planner = make_agent(f"plan:method={method},budget=4,width=2")
             result = planner.decide(left, 23)
             self.assertEqual(result, planner.decide(right, 23))
             action, rows = result
             self.assertIn(action, [a for a, _, prob in rows if prob > 0])
             self.assertAlmostEqual(sum(prob for _, _, prob in rows), 1.0)
+
+    def test_equal_allocation_uses_the_same_full_sample_as_ataraxos(self):
+        # With zero extra plies, bridging has no randomness after the deal.
+        h = [1, 4, 5, 0, 3, 7, 9, 10, 11]
+        values = []
+        for method in ("ataraxos", "coupled"):
+            p = make_agent(f"plan:method={method},budget=144,plies=0")
+            _, rows = p.decide(h, 11)
+            values.append({a: q for a, q, _ in rows if a < DRAW_BLIND})
+        self.assertGreater(len(values[0]), 1)
+        for a, q in values[0].items():
+            self.assertAlmostEqual(q, values[1][a], places=12)
 
     def test_one_ply_sequence_average_matches_the_closed_form(self):
         import math

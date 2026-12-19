@@ -64,7 +64,7 @@ impl Planner {
                 return Err("need a player decision and positive budget and width".into());
             }
             let mut rng = Rng::new(seed);
-            if matches!(method, "race" | "paired" | "halve") {
+            if matches!(method, "race" | "paired" | "halve" | "coupled") {
                 let d = crate::race::search(self, &s, &entries, budget, method, &mut rng)?;
                 return Ok((d.action, d.rows));
             }

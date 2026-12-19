@@ -64,7 +64,11 @@ pub fn search(
             rows: vec![(a, 0.0, 1.0)],
         });
     }
-    let batches = schedule(actions.len, budget);
+    let batches = if method == "coupled" {
+        vec![budget.div_ceil(actions.len)]
+    } else {
+        schedule(actions.len, budget)
+    };
     let model = p.belief.as_ref().map_or(Model::Cards, Model::Hand);
     let deals = draw(entries, s.to_move, batches.iter().sum(), model, rng)?;
     let mut arms: Vec<Arm> = p
