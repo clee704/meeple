@@ -317,18 +317,18 @@ fn encode_game<'py>(
     Ok((PyBytes::new(py, &bytes), movers, logits, winner))
 }
 
-fn decision(history: &[i64]) -> PyResult<State> {
-    let (s, _) = replay(history).map_err(err)?;
+fn decision(history: &[i64]) -> PyResult<(State, Vec<engine::Entry>)> {
+    let (s, entries) = replay(history).map_err(err)?;
     if s.is_terminal() || s.is_pending() {
         return Err(err("policy needs a player to move".into()));
     }
-    Ok(s)
+    Ok((s, entries))
 }
 
 /// Legal actions in engine order and one feature row per action.
 #[pyfunction]
 fn policy_inputs(py: Python<'_>, history: Vec<i64>) -> PyResult<(Vec<u8>, Bound<'_, PyBytes>)> {
-    let s = decision(&history)?;
+    let (s, _) = decision(&history)?;
     let features = Observation::new(&s).features();
     let legal = s.legal_actions().as_slice().to_vec();
     let mut bytes = Vec::with_capacity(legal.len() * policy::INPUTS * 4);
@@ -347,7 +347,7 @@ fn policy_probs(
     sizes: Vec<usize>,
     weights: Vec<f32>,
 ) -> PyResult<Vec<(u8, f32)>> {
-    let s = decision(&history)?;
+    let (s, _) = decision(&history)?;
     let policy = Policy::new(&sizes, &weights).map_err(err)?;
     Ok(policy.probabilities(&Observation::new(&s), s.legal_actions().as_slice()))
 }

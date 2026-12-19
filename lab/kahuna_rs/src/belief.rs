@@ -106,7 +106,8 @@ fn belief_inputs(
 #[pyfunction]
 fn belief_logit(history: Vec<i64>, sizes: Vec<usize>, weights: Vec<f32>) -> PyResult<f32> {
     let net = Belief::new(&sizes, &weights).map_err(crate::err)?;
-    Ok(logit(&net, &crate::decision(&history)?))
+    let (state, _) = crate::decision(&history)?;
+    Ok(logit(&net, &state))
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

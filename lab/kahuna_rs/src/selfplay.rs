@@ -2,7 +2,7 @@
 //! one player action per game, including forced plays. Chance stays here.
 
 use crate::engine::{
-    replay, Reason, State, BRIDGES, DEST_FACEUP0, DISCARD_BASE, FACEUP_BASE, NONE, NUM_ACTIONS,
+    Reason, State, BRIDGES, DEST_FACEUP0, DISCARD_BASE, FACEUP_BASE, NONE, NUM_ACTIONS,
     NUM_ISLANDS, SKIP,
 };
 use crate::policy::Observation;
@@ -108,10 +108,7 @@ fn write_row(out: &mut [u8], state: &State, events: &[[u16; 2]]) {
 }
 
 fn replay_input(history: &[i64], include_history: bool) -> PyResult<(State, History)> {
-    let (state, entries) = replay(history).map_err(crate::err)?;
-    if state.is_terminal() || state.is_pending() {
-        return Err(crate::err("policy needs a player to move".into()));
-    }
+    let (state, entries) = crate::decision(history)?;
     let mut log = History::default();
     if include_history {
         log.events.reserve(entries.len());
@@ -257,7 +254,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::DRAW_BLIND;
+    use crate::engine::{replay, DRAW_BLIND};
 
     #[test]
     fn tokens_hide_the_other_hand_but_distinguish_public_slots() {
