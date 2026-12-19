@@ -25,6 +25,24 @@ if HAVE_DEPS:
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class MoveTest(unittest.TestCase):
+    def test_holdout_freezes_current_weights_and_scales_both_searches(self):
+        from lab.move_study import holdout_matches, matches
+
+        path = Path("model.pt")
+        regular = list(matches(path, search=True))
+        tests = holdout_matches(path)
+        self.assertEqual(tests[:2], regular[::2])
+        current, average = list(matches(path, search=False))[-1]
+        self.assertEqual(tests[-1], (current, average))
+        self.assertEqual({a for a, _ in tests}, {"move:path=model.pt,weights=current"})
+        self.assertEqual(
+            [b for _, b in tests[2:-1]],
+            [
+                regular[0][1].replace("budget=840", "budget=4200"),
+                regular[2][1].replace("iterations=960", "iterations=4800"),
+            ],
+        )
+
     def test_policy_clips_both_signs_and_charges_reverse_kl(self):
         # A move with odds 3:1 against a uniform old policy has ratio 1.5.
         # Its complement has ratio 0.5. Both gains should hit their clip.
