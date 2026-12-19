@@ -21,12 +21,34 @@ if HAVE_DEPS:
     import numpy as np
 
     from lab.check_kahuna_rs import state_after
+    from lab.check_move_inputs import audit
     from lab.move_train import BOARD_END, MOVES, MoveNet, objective, targets, train
     from lab.tournament import make_agent, play_game
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs torch and the kahuna_rs wheel")
 class MoveTest(unittest.TestCase):
+    def test_inputs_match_engine_observations_through_complete_games(self):
+        stats = audit(3, seed=542)
+        for seat in (0, 1):
+            self.assertGreater(stats[f"alternatives_p{seat}"], 0)
+
+    def test_history_preserves_distinctions_lost_by_mako_v1(self):
+        deal = list(range(9))
+        # GOLA comes from the public row or a blind draw. JOJO ends up in slot 0.
+        take = deal + [136, 9, 135, 10]
+        blind = deal[:6] + [9, 7, 8, 135, 6, 135, 10]
+        # Pay for ALOA-BARI with either endpoint, then discard the other face down.
+        refill = [135, 9, 139, 135, 10, 139, 135, 11, 139]
+        aloa = deal + [0] + refill + [141, 135, 2, 139]
+        bari = deal + [27] + refill + [140, 135, 2, 139]
+        for a, b in ((take, blind), (aloa, bari)):
+            with self.subTest(actions=a):
+                left, right = (state_after(h).information_state_tensor(0) for h in (a, b))
+                self.assertFalse(torch.equal(left, right))
+                self.assertEqual(kahuna_rs.move_input(a), kahuna_rs.move_input(b))
+                self.assertNotEqual(kahuna_rs.move_input(a, True), kahuna_rs.move_input(b, True))
+
     def test_custom_opponents_use_current_weights_and_preserve_rival_specs(self):
         from lab.move_study import matches
 
@@ -51,6 +73,8 @@ class MoveTest(unittest.TestCase):
         net = MoveNet(16, 1, history=True)
         p, v = net(x)
         self.assertFalse(torch.allclose(p[0].exp(), p[1].exp()))
+        x[:, 0] = 1 - x[:, 0]
+        torch.testing.assert_close(net(x), (p, v))
         padded = torch.nn.functional.pad(x, (0, 17))
         torch.testing.assert_close(net(padded), (p, v))
 
