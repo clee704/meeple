@@ -16,6 +16,9 @@ nonempty. The two variants have 620,827 and 677,691 parameters.
 This comparison measures the practical cost and benefit of adding
 recent history. The extra capacity could also affect the result.
 
+The [spatial comparison](SPATIAL_MOVE.md) holds the model size fixed
+and encodes 32 signed moves as in Ataraxos. It uses separate checkpoints.
+
 ## Pilot with frozen Mako v1
 
 A separate network trained on 1,024 Mako v1 games improved prediction
