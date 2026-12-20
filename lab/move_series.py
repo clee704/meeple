@@ -38,6 +38,7 @@ def checkpoint(directory, variant, seed, deadline, iterations):
     if (
         data["iteration"] != iterations
         or data["seed"] != seed
+        or data.get("spatial")
         or not data["expanded"]
         or data["recent"] != recent
         or data["history"] != recent

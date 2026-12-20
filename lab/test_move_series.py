@@ -34,6 +34,11 @@ class SeriesTest(unittest.TestCase):
             self.assertEqual(checkpoint(*args, 3200), path)
             with self.assertRaisesRegex(ValueError, "configuration"):
                 checkpoint(*args, 100)
+            torch.save(dict(cfg, spatial=True), path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest.write_text(f"{digest}  {path}\n")
+            with self.assertRaisesRegex(ValueError, "configuration"):
+                checkpoint(*args, 3200)
             path.write_bytes(b"partial checkpoint")
             with self.assertRaisesRegex(ValueError, "checksum"):
                 checkpoint(*args, 3200)

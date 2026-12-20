@@ -11,12 +11,12 @@ from lab.policy_matches import BASE, play_pair, summarize
 from lab.rollout_study import SINGLE_THRESHOLD, compare
 
 
-def matches(checkpoint, search, opponents=None):
+def matches(checkpoint, search, opponents=None, *, ema=False):
     agent = f"move:path={checkpoint}"
     current = agent + ",weights=current"
     if opponents:
         for opponent in opponents:
-            yield current, opponent
+            yield (agent + ",weights=ema" if ema else current), opponent
         return
     opponents = (
         (PAIRED, TREE)
@@ -47,8 +47,9 @@ def main():
     modes.add_argument(
         "--opponent",
         action="append",
-        help="play only the current weights against this spec (repeatable)",
+        help="play against this spec (repeatable), using current weights by default",
     )
+    p.add_argument("--ema", action="store_true", help="use averaged weights with --opponent")
     modes.add_argument(
         "--search", action="store_true", help="play the two higher-budget searches from plan_study"
     )
@@ -56,6 +57,8 @@ def main():
         "--holdout", action="store_true", help="test current weights with sequential intervals"
     )
     args = p.parse_args()
+    if args.ema and not args.opponent:
+        p.error("--ema requires --opponent")
     if args.holdout:
         if args.pairs is not None:
             p.error("the holdout uses sequential stopping, omit --pairs")
@@ -68,7 +71,7 @@ def main():
     if pairs < 2:
         p.error("need at least two pairs")
     with args.out.open("x") as out, ProcessPoolExecutor(args.workers) as pool:
-        for a, b in matches(args.checkpoint, args.search, args.opponent):
+        for a, b in matches(args.checkpoint, args.search, args.opponent, ema=args.ema):
             rows = list(pool.map(play_pair, repeat(a), repeat(b), repeat(seed), range(pairs)))
             result = dict(a=a, b=b, pairs=pairs, seed=seed, **summarize(rows))
             print(json.dumps(result), file=out, flush=True)

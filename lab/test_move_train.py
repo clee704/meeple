@@ -101,6 +101,10 @@ class MoveTest(unittest.TestCase):
             list(matches("history.pt", False, rivals)),
             [("move:path=history.pt,weights=current", rival) for rival in rivals],
         )
+        self.assertEqual(
+            list(matches("history.pt", False, rivals, ema=True)),
+            [("move:path=history.pt,weights=ema", rival) for rival in rivals],
+        )
 
     def test_history_distinguishes_move_order_but_ignores_batch_padding(self):
         from lab.history_probe import probes

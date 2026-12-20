@@ -18,7 +18,7 @@ from meeple.framework.chance import resolve_chance
 class MoveSearch(Agent):
     """Round the rollout budget up to whole deals. Depth includes the candidate."""
 
-    def __init__(self, path, weights="current", budget=32, depth=2, belief=None):
+    def __init__(self, path, weights="auto", budget=32, depth=2, belief=None):
         if not all(isinstance(n, int) and n > 0 for n in (budget, depth)):
             raise ValueError("budget and depth must be positive integers")
         self.budget = budget
@@ -51,10 +51,13 @@ class MoveSearch(Agent):
             worlds = self.belief.sample(actions, count, rng)
         q = self._rollouts(worlds, legal, viewer, rng)
 
-        # Ataraxos supplement, Eqs. 7–8. A uniform legal magnet adds a constant.
+        # Ataraxos supplement, Eqs. 7–8. Only a uniform magnet cancels out.
         alpha, beta = 0.002, 0.02
-        scores = (q + beta * logp[0, legal].double()) / (alpha + beta)
-        probs = scores.softmax(0).tolist()
+        scores = q + beta * logp[0, legal].double()
+        if hasattr(self.model.net, "log_magnet"):
+            mask = torch.from_numpy(root[None, 1 : MOVES + 1]).bool()
+            scores += alpha * self.model.net.log_magnet(mask)[0, legal].double()
+        probs = (scores / (alpha + beta)).softmax(0).tolist()
         move = rng.choices(legal, weights=probs)[0]
         return move, list(zip(legal, q.tolist(), probs, strict=True))
 

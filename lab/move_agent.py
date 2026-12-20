@@ -4,37 +4,33 @@ import kahuna_rs
 import numpy as np
 import torch
 
-from lab.move_train import MoveNet
+from lab.move_train import move_network
 from lab.rs_agent import history
 from meeple.ai.base import Agent
 
 
 class MoveAgent(Agent):
     def __init__(self, path, weights="ema"):
-        if weights not in ("current", "ema"):
-            raise ValueError("choose current or ema weights")
+        if weights not in ("current", "ema", "auto"):
+            raise ValueError("choose current, ema or auto weights")
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        if weights == "auto":
+            weights = "ema" if checkpoint.get("spatial") else "current"
+        self.include_history = checkpoint.get("history", False)
         self.expanded = checkpoint.get("expanded", False)
         self.recent = checkpoint.get("recent", False)
-        self.net = MoveNet(
-            checkpoint["width"],
-            checkpoint["layers"],
-            checkpoint.get("history", False),
-            self.expanded,
-        ).eval()
+        self.net = move_network(checkpoint).eval()
         self.net.load_state_dict(checkpoint["model" if weights == "ema" else "current"])
 
     def env(self, count, seed, record=False):
         return kahuna_rs.SelfPlay(
-            count, seed, self.net.history is not None, self.expanded, self.recent, record
+            count, seed, self.include_history, self.expanded, self.recent, record
         )
 
     def input_row(self, actions):
         if self.expanded or self.recent:
-            raw = kahuna_rs.move_input(
-                actions, self.net.history is not None, self.expanded, self.recent
-            )
-        elif self.net.history is not None:
+            raw = kahuna_rs.move_input(actions, self.include_history, self.expanded, self.recent)
+        elif self.include_history:
             raw = kahuna_rs.move_input(actions, True)
         else:
             raw = kahuna_rs.move_input(actions)

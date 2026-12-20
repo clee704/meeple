@@ -20,7 +20,7 @@ def generate(path, out, *, games, batch, seed, device):
     if min(games, batch) < 1:
         raise ValueError("games and batch must be positive")
     batch = min(batch, games)
-    agent = MoveAgent(path, weights="current")
+    agent = MoveAgent(path, weights="auto")
     net = agent.net.to(device)
     rng = torch.Generator(device=device).manual_seed(seed)
     env = agent.env(batch, seed, record=True)
